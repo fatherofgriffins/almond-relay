@@ -278,6 +278,11 @@ def collect(key, only=None, ids=None):
             except Exception as e:
                 log("probe: %s" % str(e)[:120])
             try:
+                import almond_probe3
+                almond_probe3.run(key, hid, cfg["client"], OUT)
+            except Exception as e:
+                log("probe3: %s" % str(e)[:120])
+            try:
                 deep2["cameras"] = almond_deep.cameras(key, hid, now_ms())
             except Exception as e:
                 log("%s: cameras not read (%s)" % (cfg["client"], str(e)[:80]))
