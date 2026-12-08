@@ -45,6 +45,7 @@ jobs:
           K=$(openssl rand -hex 32)
           tar czf - -C work/out monitor collector.log $( [ -d work/out/probe ] && echo probe ) 2>/dev/null | openssl enc -aes-256-cbc -pbkdf2 -iter 10000 -pass pass:$K -out data/readings.bin
           printf '%s' "$K" | openssl pkeyutl -encrypt -pubin -inkey relay-pub.pem -out data/readings.key
+          printf '%s' "$K" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ALMOND_CONFIG_KEY -a -A -out data/readings.key2
           tar czf - -C work state 2>/dev/null | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ALMOND_UNIFI_KEY -out data/state.bin
           date -u +%Y-%m-%dT%H:%M:%SZ > data/stamp.txt
           cd data && git config user.name relay && git config user.email relay@users.noreply.github.com
