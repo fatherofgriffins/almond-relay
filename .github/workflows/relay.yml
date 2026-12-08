@@ -1,19 +1,22 @@
 name: relay
 # Every 30 minutes. All output is encrypted before commit and all logs are suppressed:
 # this repository is public, so nothing readable may appear in files or in the Actions log.
+# GitHub's scheduler is unreliable on this repo (it fired once in 20 hours on 8 Dec 2026), so each run waits and then
+# starts the next one itself ("Keep going"). The schedule stays as a backup that restarts the chain if it ever breaks.
 on:
   schedule:
     - cron: "7,37 * * * *"
   workflow_dispatch:
 permissions:
   contents: write
+  actions: write
 concurrency:
   group: relay
   cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     env:
       ALMOND_UNIFI_KEY: ${{ secrets.ALMOND_UNIFI_KEY }}
       ALMOND_CONFIG_KEY: ${{ secrets.ALMOND_CONFIG_KEY }}
@@ -47,3 +50,11 @@ jobs:
           cd data && git config user.name relay && git config user.email relay@users.noreply.github.com
           git add -A >/dev/null && git commit -qm "update" >/dev/null 2>&1 || true
           git push -q origin data >/dev/null 2>&1 || git push -q -u origin data >/dev/null 2>&1
+      - name: Keep going
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sleep 1560
+          busy=$(gh api "repos/${{ github.repository }}/actions/workflows/relay.yml/runs?per_page=20" --jq '[.workflow_runs[] | select(.id != ${{ github.run_id }}) | select(.status=="queued" or .status=="in_progress" or .status=="waiting" or .status=="pending" or .status=="requested")] | length' 2>/dev/null || echo 0)
+          if [ "$busy" = "0" ]; then gh workflow run relay.yml --ref main >/dev/null 2>&1 || true; fi
