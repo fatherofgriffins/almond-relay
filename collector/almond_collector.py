@@ -580,12 +580,23 @@ def summarise(raw):
             alert("info", "Threat protection blocked %d attack%s in the last 7 days" % (t7, "" if t7 == 1 else "s"))
         for wk in d2.get("wired") or []:
             for sp in wk.get("slowPorts") or []:
-                alert("info", "%s %s connected at only %d Mbps (cable or device fault?)" % (wk["name"], sp["port"], sp["mbps"]))
+                if sp.get("expected"):
+                    continue  # the device on this port is 10/100 by design: 100 Mbps is its full speed
+                if sp.get("device"):
+                    alert("info", "%s %s: %s connected at only %d Mbps though it supports %s (cable fault?)" % (
+                        wk["name"], sp["port"], sp["device"], sp["mbps"], ("%d Mbps" % sp["deviceMax"]) if sp.get("deviceMax") else "faster"))
+                else:
+                    alert("info", "%s %s connected at %d Mbps (a non-UniFi device: check whether it supports faster before calling it a fault)" % (wk["name"], sp["port"], sp["mbps"]))
             for ep in wk.get("errorPorts") or []:
                 alert("info", "%s %s has cable errors (%.2f%% of packets)" % (wk["name"], ep["port"], ep["pct"]))
         for a in aps or []:
             if a.get("uplinkMbps") and a["uplinkMbps"] < 1000 and a.get("online"):
-                alert("info", "%s is connected at only %d Mbps" % (a["name"], a["uplinkMbps"]))
+                if a.get("uplinkMax") and a["uplinkMbps"] >= a["uplinkMax"]:
+                    if a.get("eol"):
+                        alert("info", "%s is an older model (10/100 port, end of life): %d Mbps is its maximum" % (a["name"], a["uplinkMax"]))
+                else:
+                    alert("info", "%s is connected at only %d Mbps though it supports %s (cable fault?)" % (
+                        a["name"], a["uplinkMbps"], ("%d Mbps" % a["uplinkMax"]) if a.get("uplinkMax") else "faster"))
         if d2.get("updatesWaiting"):
             updates = updates or [None] * d2["updatesWaiting"]
 

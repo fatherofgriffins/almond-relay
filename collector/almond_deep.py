@@ -113,6 +113,18 @@ def struggling(sta, apn, limit=12):
     return {"checked": checked, "devices": rows[:limit]}
 
 
+# UniFi models whose network port is 10/100 by design: 100 Mbps is their full speed, not a fault.
+FAST_ETH_ONLY = {"U2HSR", "U2O", "BZ2", "BZ2LR", "U2S48", "U2L48", "U2M", "U2IW", "U2Sv2", "U2Lv2"}
+
+
+def max_link(d):
+    """Fastest link this device's own port supports (Mbps), or None if unknown."""
+    if str(d.get("model") or "") in FAST_ETH_ONLY:
+        return 100
+    ms = int(n((d.get("uplink") or {}).get("max_speed")))
+    return ms or None
+
+
 def collect(key, host_id):
     base = "%s/v1/connector/consoles/%s/proxy/network" % (API, host_id)
     s = call(base + "/integration/v1/sites", key) or {}
@@ -175,7 +187,7 @@ def collect(key, host_id):
                     "interference": max([r["interference"] for r in radios] or [0]), "busy": max([r["busy"] for r in radios] or [0]),
                     "retry": max([r["retry"] for r in radios] or [0]), "radios": radios,
                     "uptimeH": round(n(d.get("uptime")) / 3600, 1) if d.get("uptime") else None,
-                    "uplinkMbps": (d.get("uplink") or {}).get("speed"), "model": d.get("model"), "eol": bool(d.get("model_in_eol")),
+                    "uplinkMbps": (d.get("uplink") or {}).get("speed"), "uplinkMax": max_link(d), "model": d.get("model"), "eol": bool(d.get("model_in_eol")),
                     "update": bool(d.get("upgradable")), "cpu": n((d.get("system-stats") or {}).get("cpu"), None),
                     "mem": n((d.get("system-stats") or {}).get("mem"), None),
                     "issues": {"weakSignal": an.get("weak_signal", 0), "wifiDrops": an.get("high_wifi_drops", 0),
@@ -186,6 +198,12 @@ def collect(key, host_id):
 
     # switches and the router: health, slow links and cable errors
     wired = []
+    # which UniFi device hangs off each switch port (from each device's own uplink record)
+    below = {}
+    for d in devs:
+        up = d.get("uplink") or {}
+        if up.get("uplink_device_name") and up.get("uplink_remote_port") is not None:
+            below[(up.get("uplink_device_name"), int(n(up.get("uplink_remote_port"))))] = d
     for d in devs:
         if d.get("type") not in ("usw", "udm", "ugw", "uxg", "ux") and not (d.get("type") == "uap" and d.get("port_table") and len(d.get("port_table")) > 2):
             continue
@@ -196,7 +214,13 @@ def collect(key, host_id):
             sp = int(n(pt.get("speed")))
             nm2 = pt.get("name") or ("Port %s" % pt.get("port_idx"))
             if sp and sp < 1000:
-                slow.append({"port": nm2, "mbps": sp})
+                dn = below.get((d.get("name") or d.get("model"), int(n(pt.get("port_idx")))))
+                ent = {"port": nm2, "mbps": sp}
+                if dn:
+                    ml = max_link(dn)
+                    ent.update({"device": dn.get("name") or dn.get("model"), "model": dn.get("model"),
+                                "deviceMax": ml, "expected": bool(ml and sp >= ml), "eol": bool(dn.get("model_in_eol"))})
+                slow.append(ent)
             pk = n(pt.get("rx_packets")) + n(pt.get("tx_packets"))
             er = n(pt.get("rx_errors")) + n(pt.get("tx_errors"))
             if pk > 10000 and er / pk > 0.001:
