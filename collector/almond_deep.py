@@ -553,6 +553,12 @@ def cameras(key, host_id, now_ms):
                      "isDark": bool(c.get("isDark"))})
     if not rows and not nvr:
         return None
+    det = None
+    try:
+        det = detections(key, host_id, now_ms, {c.get("id"): (c.get("name") or c.get("marketName") or "Camera") for c in cams},
+                         [c for c in cams if {"face", "licensePlate"} & set(((c.get("smartDetectSettings") or {}).get("objectTypes")) or [])])
+    except Exception:
+        det = None
     healthy = [d for d in disks if str(d.get("healthy")).lower() in ("good", "true", "healthy", "ok")]
     bad = [d for d in us if str(d.get("healthy") or "").lower() not in ("", "good", "true", "healthy", "ok") or n(d.get("bad_sector")) > 0]
     days_kept = [r["days"] for r in rows if r.get("days") is not None and r.get("recording")]
@@ -576,4 +582,52 @@ def cameras(key, host_id, now_ms):
                         "state": d.get("state"), "tempC": d.get("temperature"),
                         "hours": d.get("poweronhrs"), "badSectors": n(d.get("bad_sector")),
                         "action": d.get("action"), "progress": d.get("progress")} for d in us][:12],
-            "cameras": rows[:24]}
+            "cameras": rows[:24], "detections": det}
+
+
+def detections(key, host_id, now_ms, names, detecting):
+    """Unique faces and number plates per camera, today / last 7 days / last 30 days (Shaun, 8 Dec 2026).
+    COUNTS ONLY: plate text and face ids are only compared in memory during this run, never written anywhere.
+    A face counts once per Protect face group; a plate once per plate read. Totals count each one once across
+    the whole property. Returns None when no camera has face or plate detection switched on."""
+    if not detecting:
+        return None
+    base = "%s/v1/connector/consoles/%s/proxy/protect/api/events" % (API, host_id)
+    t0 = now_ms - 30 * 864e5
+    lt = time.localtime(now_ms / 1000)
+    today0 = (now_ms / 1000 - lt.tm_hour * 3600 - lt.tm_min * 60 - lt.tm_sec) * 1000
+    spans = {"today": today0, "week": now_ms - 7 * 864e5, "month": t0}
+    per, tot = {}, {}
+    end, pages = now_ms, 0
+    while pages < 25:
+        ev = call("%s?start=%d&end=%d&limit=1000&orderDirection=DESC" % (base, t0, end), key)
+        evs = ev if isinstance(ev, list) else ((ev or {}).get("data") or [])
+        if not evs:
+            break
+        for e in evs:
+            at = n(e.get("start"))
+            cam = names.get(e.get("camera")) or "Camera"
+            for th in ((e.get("metadata") or {}).get("detectedThumbnails") or []):
+                if not isinstance(th, dict):
+                    continue
+                kind = "faces" if th.get("type") == "face" else "plates" if th.get("type") in ("vehicle", "licensePlate") else None
+                if not kind:
+                    continue
+                ident = (th.get("group") or {}).get("id") if kind == "faces" else th.get("name")
+                if not ident:
+                    continue
+                h = hashlib.sha256(str(ident).encode()).digest()[:8]  # compared in memory only
+                for sp, since in spans.items():
+                    if at >= since:
+                        per.setdefault(cam, {}).setdefault(kind, {}).setdefault(sp, set()).add(h)
+                        tot.setdefault(kind, {}).setdefault(sp, set()).add(h)
+        pages += 1
+        oldest = min(n(e.get("start")) for e in evs)
+        if len(evs) < 1000 or oldest <= t0:
+            break
+        end = oldest - 1
+        time.sleep(0.4)
+    cnt = lambda d: {k: {sp: len(s) for sp, s in v.items()} for k, v in d.items()}
+    return {"cameras": [{"name": c, **cnt(v)} for c, v in sorted(per.items())],
+            "total": cnt(tot), "detecting": sorted(names.get(c.get("id")) or "Camera" for c in detecting),
+            "pagesRead": pages}
