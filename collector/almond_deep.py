@@ -210,6 +210,14 @@ def collect(key, host_id):
                       "portsUp": sum(1 for pt in ports if pt.get("up")), "ports": len(ports), "slowPorts": slow, "errorPorts": errs,
                       "uptimeH": round(n(d.get("uptime")) / 3600, 1) if d.get("uptime") else None})
     out["wired"] = wired
+    out["uptimes"] = [{"name": d.get("name") or d.get("model"), "type": d.get("type"), "uptime": d.get("uptime"),
+                       "online": d.get("state") == 1, "uplink": ((d.get("uplink") or {}).get("uplink_device_name"))} for d in devs]
+    ups = [d for d in devs if "ups" in str(d.get("model") or "").lower() or "ups" in str(d.get("type") or "").lower() or d.get("battery_percentage") is not None]
+    if ups:
+        u = ups[0]
+        out["ups"] = {"name": u.get("name") or u.get("model"), "online": u.get("state") == 1,
+                      "batteryPct": u.get("battery_percentage") or u.get("battery_level"), "runtimeMin": round(n(u.get("battery_runtime") or u.get("runtime")) / 60) or None,
+                      "onBattery": bool(u.get("on_battery") or u.get("is_on_battery"))}
     rt = (dash.get("wan_routability_info") or [{}])[0] if dash.get("wan_routability_info") else {}
     out["doubleNat"] = (rt.get("double_nat_type") or "").upper() not in ("", "NONE", "NO_DOUBLE_NAT", "NOT_DETECTED")
     out["doubleNatType"] = rt.get("double_nat_type")
@@ -227,11 +235,20 @@ def collect(key, host_id):
                 break
             time.sleep(0.4)
         return rows
-    ev = {}
+    ev, upd = {}, []
     for e in syslog("all", 86400):
         k = "%s / %s" % (e.get("category") or "?", e.get("key") or e.get("event") or e.get("subcategory") or "?")
         ev[k] = ev.get(k, 0) + 1
+        if (e.get("category") or "") == "SOFTWARE_UPDATES" or "FIRMWARE" in str(e.get("key") or ""):
+            upd.append(int(n(e.get("timestamp"))))
+    out["updates24h"] = sorted(upd)[-50:]
     out["events24h"] = dict(sorted(ev.items(), key=lambda x: -x[1])[:25])
+    try:
+        da = syslog("device-alert", 30 * 86400, pages=10)
+        out["deviceAlerts"] = [{"t": int(n(e.get("timestamp"))), "key": e.get("key"), "target": (e.get("target") or {}).get("name") if isinstance(e.get("target"), dict) else None}
+                               for e in da if e.get("key") in ("DEVICE_UNREACHABLE_WITH_DOWNLINKS_V2", "DEVICE_UNREACHABLE", "DEVICE_RECONNECTED_WITH_DOWNLINKS", "DEVICE_RECONNECTED", "DEVICE_RESTARTED", "DEVICE_UPGRADED", "FIRMWARE_UPDATED_V2")][:300]
+    except Exception:
+        out["deviceAlerts"] = []
     th = syslog("threat-alert", 7 * 86400)
     sev, kinds = {}, {}
     for e in th:
@@ -266,6 +283,8 @@ def collect(key, host_id):
         a["blocked"] += 1 if blocked else 0
         if ts and ts > (now - 7 * 86400) * 1000:
             a["d7"] += 1
+        if ts and ts > (now - 86400) * 1000:
+            a["d1"] = a.get("d1", 0) + 1
         c = e.get("inner_alert_category") or e.get("catname") or e.get("category") or "Other"
         a["cats"][c] = a["cats"].get(c, 0) + 1
         a["last"] = max(a["last"], ts or 0)
@@ -273,6 +292,15 @@ def collect(key, host_id):
     for a in pts:
         a["cats"] = dict(sorted(a["cats"].items(), key=lambda x: -x[1])[:4])
     out["threatGeo"] = {"days": 30, "events": len(evs), "points": pts, "fields": first_keys}
+
+    # protection settings: ad blocking, DNS filtering, honeypot (on/off only)
+    try:
+        rows = (call(base + "/api/s/%s/rest/setting" % site, key) or {}).get("data") or []
+        ips = next((r for r in rows if r.get("key") == "ips"), {}) or {}
+        out["protection"] = {"adBlocking": bool(ips.get("ad_blocking_enabled")), "dnsFiltering": bool(ips.get("dns_filtering")),
+                             "honeypot": bool(ips.get("honeypot_enabled")), "categories": len(ips.get("enabled_categories") or [])}
+    except Exception:
+        pass
 
     # Wi-Fi connections: how often devices join first time
     conn = (dash.get("wifi_connectivity") or {}).get("radio_connectivity") or []
@@ -336,9 +364,20 @@ def collect(key, host_id):
                 c += 1
             prev = v
         return c
+    fo_ep, fo_min, prev, last_t = 0, 0.0, False, None
+    for h in hh:
+        t = n(h.get("timestamp"))
+        v = bool(h.get("failover_wan_active"))
+        if v and not prev:
+            fo_ep += 1
+        if v and last_t is not None:
+            fo_min += (t - last_t) / (60000 if t > 1e12 else 60)
+        prev, last_t = v, t
+    wans = (dash.get("wan") or {}).get("wan_details") or []
     out["wan"] = {"uptimePct": round(n(wh.get("uptime")), 2) if wh.get("uptime") is not None else None,
                   "outages": episodes("wan_downtime"), "lossEpisodes": episodes("packet_loss"), "slowEpisodes": episodes("high_latency"),
-                  "failover": any(h.get("failover_wan_active") for h in hh), "isp": wh.get("isp_name")}
+                  "failover": any(h.get("failover_wan_active") for h in hh), "isp": wh.get("isp_name"),
+                  "wanCount": len(wans), "failoverEpisodes": fo_ep, "failoverMin": round(fo_min)}
     wd = ((dash.get("wan") or {}).get("wan_details") or [{}])[0]
     out["wan"]["monthGB"] = round(n((wd.get("stats") or {}).get("monthly_bytes")) / 1e9, 1) or None
 
@@ -403,3 +442,46 @@ def collect(key, host_id):
         out["usage"] = {"days": 7, "totalGB": round(total / 1e9, 1),
                         "byType": [{"type": k, "pct": round(100 * v / total, 1), "gb": round(v / 1e9, 1)} for k, v in top[:8]]}
     return out
+
+
+# ---- cameras (UniFi Protect, through the same connector; added 8 Dec 2026) ----
+def cameras(key, host_id, now_ms):
+    """Camera health: online, recording, how many days of full-quality footage are kept, drive health and space.
+    Camera names are equipment names (\"Front Gate\"), never people. Returns None when the console has no Protect."""
+    b = call("%s/v1/connector/consoles/%s/proxy/protect/api/bootstrap" % (API, host_id), key)
+    if not isinstance(b, dict):
+        return None
+    cams = [c for c in (b.get("cameras") or []) if c.get("isAdopted", True) and not c.get("isAdoptedByOther")]
+    nvr = b.get("nvr") or {}
+    st = nvr.get("storageStats") or {}
+    si = ((nvr.get("systemInfo") or {}).get("storage")) or {}
+    disks = si.get("devices") or []
+    us = ((nvr.get("systemInfo") or {}).get("ustorage") or {}).get("disks") or []
+    rows = []
+    for c in cams:
+        v = ((c.get("stats") or {}).get("video")) or {}
+        rs = c.get("recordingSettings") or {}
+        start = n(v.get("recordingStart")) or n(v.get("continuousStart"))
+        end = n(v.get("recordingEnd")) or now_ms
+        days = round((end - start) / 864e5, 1) if start else None
+        rows.append({"name": c.get("name") or c.get("marketName") or "Camera", "model": c.get("marketName") or c.get("type"),
+                     "online": c.get("state") == "CONNECTED" or bool(c.get("isConnected")),
+                     "recording": bool(c.get("isRecording")), "mode": rs.get("mode"),
+                     "days": days, "lastSeen": c.get("lastSeen"),
+                     "wifi": bool(c.get("isWirelessUplinkEnabled")) and not (c.get("wiredConnectionState") or {}).get("phyRate"),
+                     "signal": ((c.get("stats") or {}).get("wifiQuality")) if c.get("isWirelessUplinkEnabled") else None})
+    if not rows and not nvr:
+        return None
+    healthy = [d for d in disks if str(d.get("healthy")).lower() in ("good", "true", "healthy", "ok")]
+    bad = [d for d in us if str(d.get("healthy") or "").lower() not in ("", "good", "true", "healthy", "ok") or n(d.get("bad_sector")) > 0]
+    days_kept = [r["days"] for r in rows if r.get("days") is not None and r.get("recording")]
+    return {"total": len(rows), "online": sum(1 for r in rows if r["online"]), "recording": sum(1 for r in rows if r["recording"]),
+            "daysKept": min(days_kept) if days_kept else None,
+            "estHqDays": nvr.get("estimatedHqRetentionDays"), "estLqDays": nvr.get("estimatedLqRetentionDays"),
+            "storageUsedPct": round(n(st.get("utilization")), 1) if st.get("utilization") is not None else None,
+            "recycling": bool(si.get("isRecycling")) or n(st.get("utilization")) >= 95,
+            "disks": len(disks) or len(us), "disksOk": len(healthy) if disks else max(0, len(us) - len(bad)),
+            "diskProblem": bool(bad) or (bool(disks) and len(healthy) < len(disks)),
+            "driveState": nvr.get("hardDriveState"), "raid": si.get("type"),
+            "motionOnly": bool(nvr.get("isRecordingMotionOnly")), "recordingDisabled": bool(nvr.get("isRecordingDisabled")),
+            "cameras": rows[:24]}

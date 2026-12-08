@@ -41,7 +41,7 @@ REQ = os.path.join(HERE, "requests")
 PRIV = os.environ.get("ALMOND_DATA_DIR") or os.path.expanduser("~/Library/Application Support/AlmondIT/collector")
 API = "https://api.ui.com"
 KEEP_RAW_DAYS = 400
-VERSION = "1.1"
+VERSION = "1.2"
 
 
 # ---------- small helpers ----------
@@ -277,6 +277,10 @@ def collect(key, only=None, ids=None):
                 almond_probe2.run(key, hid, None, cfg["client"], OUT)
             except Exception as e:
                 log("probe: %s" % str(e)[:120])
+            try:
+                deep2["cameras"] = almond_deep.cameras(key, hid, now_ms())
+            except Exception as e:
+                log("%s: cameras not read (%s)" % (cfg["client"], str(e)[:80]))
             if not deep2.get("ok"):
                 log("%s: extra detail (experience, interference, threats, usage) not available" % cfg["client"])
         except Exception as e:
@@ -331,6 +335,103 @@ def _struggle(d2, cfg):
     return st
 
 
+def _fmt_t(ms):
+    return dt.datetime.fromtimestamp(ms / 1000).strftime("%a %-d %b, %H:%M")
+
+
+def power_events(managed, state, t, d2, alert):
+    """Restarts of several pieces of equipment at the same moment, over 30 days. All of it at once (router included)
+    almost always means a power cut; part of it (say the outbuilding) means power was lost there. Software updates
+    also restart equipment, so restarts close to an update are labelled as updates instead. Added 8 Dec 2026."""
+    log_ = state.setdefault("bootLog", {})
+    upd = state.setdefault("updLog", [])
+    for x in (d2.get("updates24h") or []):
+        x = int(x) * (1000 if x < 1e12 else 1)
+        if x and x not in upd:
+            upd.append(x)
+    for e in (d2.get("deviceAlerts") or []):
+        if e.get("key") in ("DEVICE_UPGRADED", "FIRMWARE_UPDATED_V2") and e.get("t") and e["t"] not in upd:
+            upd.append(e["t"])
+    cut = t - 40 * 864e5
+    state["updLog"] = sorted(x for x in upd if x > cut)[-300:]
+    info = {}
+    for d in managed:
+        did = d.get("id") or d.get("mac")
+        boot = ts_ms(d.get("startupTime"))
+        info[did] = (d.get("name") or d.get("model") or "Device", kind(d))
+        if not boot:
+            continue
+        L = log_.setdefault(did, [])
+        if not any(abs(boot - b0) < 120000 for b0 in L):
+            L.append(boot)
+        log_[did] = sorted(b0 for b0 in L if b0 > cut)[-20:]
+    boots = sorted((b0, did) for did, L in log_.items() if did in info for b0 in L if b0 > t - 30 * 864e5)
+    clusters, cur = [], []
+    for b0, did in boots:
+        if cur and b0 - cur[0][0] > 15 * 60000:
+            clusters.append(cur)
+            cur = []
+        cur.append((b0, did))
+    if cur:
+        clusters.append(cur)
+    total = len(info) or 1
+    events = []
+    for c in clusters:
+        ids = list(dict.fromkeys(did for _, did in c))
+        kinds = [info[i][1] for i in ids]
+        start = c[0][0]
+        if "gateway" in kinds and len(ids) >= 0.6 * total:
+            scope = "all"
+        elif "switch" in kinds and len(ids) >= 2:
+            scope = "part"   # a switch and what hangs off it (an outbuilding, a cabinet) lost power together
+        else:
+            continue
+        cause = "update" if any(start - 45 * 60000 <= u <= start + 15 * 60000 for u in state["updLog"]) else "power"
+        mins = None
+        unreach = [e["t"] for e in (d2.get("deviceAlerts") or []) if "UNREACHABLE" in str(e.get("key")) and start - 6 * 3600e3 <= e["t"] <= start]
+        if unreach:
+            mins = round((start - min(unreach)) / 60000)
+        events.append({"at": start, "scope": scope, "cause": cause, "devices": len(ids), "total": total,
+                       "names": [info[i][0] for i in ids][:8], "minutes": mins})
+    seen = state.setdefault("powerSeen", [])
+    for ev in events:
+        if ev["cause"] == "power" and not any(abs(ev["at"] - s) < 30 * 60000 for s in seen):
+            if t - ev["at"] < 2 * 3600e3:   # only alert for fresh ones; older ones were before monitoring noticed
+                alert("warn", ("Power cut or full restart: everything restarted at %s" if ev["scope"] == "all" else "Part of the network restarted at %s (%s): possibly a power cut there")
+                      % ((_fmt_t(ev["at"]),) if ev["scope"] == "all" else (_fmt_t(ev["at"]), ", ".join(ev["names"][:3]))))
+            seen.append(ev["at"])
+    state["powerSeen"] = [s for s in seen if s > cut][-100:]
+    return {"days": 30, "events": sorted(events, key=lambda e: -e["at"])[:20]}
+
+
+def camera_summary(c, alert):
+    if not c:
+        return None
+    off = [x["name"] for x in c.get("cameras") or [] if not x.get("online")]
+    notrec = [x["name"] for x in c.get("cameras") or [] if x.get("online") and not x.get("recording")]
+    if off:
+        alert("warn", "Camera offline: %s" % ", ".join(off[:4]))
+    if notrec:
+        alert("warn", "Camera not recording: %s" % ", ".join(notrec[:4]))
+    if c.get("diskProblem"):
+        alert("down", "A camera recording drive is reporting a problem")
+    return c
+
+
+def failover_summary(d2, state, t):
+    w = d2.get("wan") or {}
+    if not d2.get("ok"):
+        return None
+    day = dt.datetime.fromtimestamp(t / 1000).strftime("%Y-%m-%d")
+    log_ = [x for x in state.get("failLog", []) if x.get("d") != day]
+    prev = next((x for x in state.get("failLog", []) if x.get("d") == day), {})
+    log_.append({"d": day, "episodes": max(int(num(w.get("failoverEpisodes"))), int(num(prev.get("episodes")))),
+                 "minutes": max(int(num(w.get("failoverMin"))), int(num(prev.get("minutes"))))})
+    state["failLog"] = sorted(log_, key=lambda x: x["d"])[-31:]
+    return {"hasBackup": int(num(w.get("wanCount"))) > 1, "active": bool(w.get("failover")),
+            "days": [x for x in state["failLog"] if x["episodes"] or x["minutes"]]}
+
+
 def summarise(raw):
     cfg, host, site, devs = raw["client"], raw["host"], raw["site"], raw["devices"]
     cid = cfg["clientId"]
@@ -366,6 +467,8 @@ def summarise(raw):
         if up and not state["updates"].get(did):
             alert("info", "Update available for %s" % nm)
         state["updates"][did] = up
+
+    power = power_events(managed, state, t, raw.get("deep2") or {}, alert)
 
     counts = ((site.get("statistics") or {}).get("counts") or {})
     pct = ((site.get("statistics") or {}).get("percentages") or {})
@@ -467,6 +570,7 @@ def summarise(raw):
         sec = dict(d2.get("security") or {})
         sec["threats7d"] = d2.get("threats7d")
         sec["geo"] = d2.get("threatGeo")
+        sec["protection"] = d2.get("protection")
         extra.update({"connect": d2.get("connect"), "bands": d2.get("bands"), "neighbours": d2.get("neighbours"),
                       "security": sec, "usage": d2.get("usage"), "wiredKit": d2.get("wired"), "events24h": d2.get("events24h"),
                       "doubleNat": d2.get("doubleNat")})
@@ -492,6 +596,9 @@ def summarise(raw):
     if gw_down or any(kind(d) == "switch" for d in offline) or len(offline) >= 3 or \
             (internet and (internet.get("downtimeMin") or 0) >= 10):
         status = "down"
+
+    cams = camera_summary(d2.get("cameras"), alert)
+    fo = failover_summary(d2, state, t)
 
     # alerts: keep 30 days, newest first; info items don't repeat each run
     keep = [a for a in state.get("alerts", []) if t - a["at"] < 30 * 864e5]
@@ -536,6 +643,7 @@ def summarise(raw):
            "wired": wired_clients, "internet": dict(internet or {}, doubleNat=extra.get("doubleNat")) if internet is not None else None,
            "security": extra.get("security"), "usage": extra.get("usage"),
            "struggling": _struggle(d2, cfg),
+           "cameras": cams, "power": power, "ups": d2.get("ups"), "failover": fo,
            "kit": extra.get("wiredKit"), "events24h": extra.get("events24h"),
            "alerts": state["alerts"][:50], "history": state["history"][-30:], "series": d2.get("series") if d2.get("ok") else None,
            "yearly": [[h["d"], h.get("latency"), h.get("loss"), h.get("clients"), h.get("retry"), h.get("experience"), h.get("outages")] for h in state["history"]]}
