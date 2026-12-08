@@ -272,6 +272,11 @@ def collect(key, only=None, ids=None):
         try:
             import almond_deep
             deep2 = almond_deep.collect(key, hid)
+            try:
+                import almond_probe2
+                almond_probe2.run(key, hid, None, cfg["client"], OUT)
+            except Exception as e:
+                log("probe: %s" % str(e)[:120])
             if not deep2.get("ok"):
                 log("%s: extra detail (experience, interference, threats, usage) not available" % cfg["client"])
         except Exception as e:
