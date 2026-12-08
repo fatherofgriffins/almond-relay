@@ -340,6 +340,20 @@ def collect(key, host_id):
         if any(on(x, r"safe.?search") for x in live):
             prot["safeSearch"] = True
         prot["policyKeys"] = sorted({str(k) for x in live for k in x.keys() if not re.search(r"mac|ip|id$|_id|client|device|network", str(k), re.I)})[:40]
+        cats = sorted({str(c)[:40] for x in live for c in (x.get("categories") or []) if isinstance(c, (str, int))})
+        prot["filterCategories"] = cats[:40]
+        if any(re.search(r"ad(vert|s\b|_?block)", c, re.I) for c in cats):
+            prot["adBlocking"] = True
+    except Exception:
+        pass
+    # ad blocking may also be a per-network setting
+    try:
+        nets = (call(base + "/api/s/%s/rest/networkconf" % site, key) or {}).get("data") or []
+        hits = [k for nw in nets for k, v in nw.items() if re.search(r"ad.?block", str(k), re.I) and v is True]
+        prot = out.setdefault("protection", {})
+        prot["networkAdKeys"] = sorted({k for nw in nets for k in nw.keys() if re.search(r"ad.?block|content.?filter|dns.?filter", str(k), re.I)})[:20]
+        if hits:
+            prot["adBlocking"] = True
     except Exception:
         pass
 
