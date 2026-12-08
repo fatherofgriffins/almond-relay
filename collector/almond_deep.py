@@ -295,10 +295,26 @@ def collect(key, host_id):
         bands[BANDS.get(b, b)] = {"interference": round(n(sm.get("avg_interf_cu_pct")), 1), "busy": round(n(sm.get("avg_total_cu_pct")), 1),
                                   "broadcastPct": round(n(sm.get("mcast_bcast_total_pct")), 1)}
     out["bands"] = bands
-    nb = {}
+    # Neighbouring networks. stat/rogueap returns one row per radio (BSSID) per access point that heard it, over 24 hours,
+    # so a single neighbour's router (several BSSIDs, heard by several of our APs) and every passing car hotspot add rows.
+    # Count each distinct network once (by name; hidden ones by BSSID), and how many are strong enough to matter (>= -80 dBm).
+    seen = {}
     for r in rogue:
         k = BANDS.get(r.get("band"), r.get("band") or "?")
+        name = (r.get("essid") or "").strip()
+        ident = ("n:" + name) if name else ("b:" + str(r.get("bssid") or ""))
+        sig = r.get("signal")
+        if sig is None and r.get("rssi") is not None:
+            sig = n(r.get("rssi")) - 95
+        sig = n(sig) if sig is not None else -100
+        key = (k, ident)
+        seen[key] = max(seen.get(key, -200), sig)
+    nb = {}
+    for (k, ident), sig in seen.items():
         nb[k] = nb.get(k, 0) + 1
+        if sig >= -80:
+            nb[k + " strong"] = nb.get(k + " strong", 0) + 1
+    nb["sightings"] = len(rogue)
     out["neighbours"] = nb
 
     # internet: speed tests and outage history
