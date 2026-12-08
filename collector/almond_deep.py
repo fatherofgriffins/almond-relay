@@ -555,7 +555,9 @@ def cameras(key, host_id, now_ms):
         return None
     det = None
     try:
-        det = detections(key, host_id, now_ms, {c.get("id"): (c.get("name") or c.get("marketName") or "Camera") for c in cams},
+        # switched off 8 Dec 2026: without UniFi's face / plate recognition the ids are per detection, not per person or
+        # vehicle, so "unique" counts were really detection counts. Re-enable once recognition is available.
+        if False: det = detections(key, host_id, now_ms, {c.get("id"): (c.get("name") or c.get("marketName") or "Camera") for c in cams},
                          [c for c in cams if {"face", "licensePlate"} & set(((c.get("smartDetectSettings") or {}).get("objectTypes")) or [])])
     except Exception:
         det = None
