@@ -278,6 +278,13 @@ def collect(key, only=None, ids=None):
             except Exception as e:
                 log("probe: %s" % str(e)[:120])
             try:
+                import almond_probe4
+                ns = ((deep2 or {}).get("usage") or {}).get("networkServices") or []
+                want = [tuple(x["name"].split("(")[1].rstrip(")").split(".")) for x in ns if x["name"].startswith("Unnamed (")]
+                almond_probe4.run(key, hid, cfg["client"], OUT, want)
+            except Exception as e:
+                log("probe4: %s" % str(e)[:120])
+            try:
                 import almond_probe3
                 almond_probe3.run(key, hid, cfg["client"], OUT)
             except Exception as e:
