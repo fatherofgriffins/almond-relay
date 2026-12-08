@@ -345,6 +345,7 @@ def power_events(managed, state, t, d2, alert):
     also restart equipment, so restarts close to an update are labelled as updates instead. Added 8 Dec 2026."""
     log_ = state.setdefault("bootLog", {})
     upd = state.setdefault("updLog", [])
+    since = state.setdefault("updSince", t)   # before this, software updates weren't being recorded
     for x in (d2.get("updates24h") or []):
         x = int(x) * (1000 if x < 1e12 else 1)
         if x and x not in upd:
@@ -386,7 +387,7 @@ def power_events(managed, state, t, d2, alert):
             scope = "part"   # a switch and what hangs off it (an outbuilding, a cabinet) lost power together
         else:
             continue
-        cause = "update" if any(start - 45 * 60000 <= u <= start + 15 * 60000 for u in state["updLog"]) else "power"
+        cause = "update" if any(start - 45 * 60000 <= u <= start + 15 * 60000 for u in state["updLog"]) else ("power" if start > since - 864e5 else "unknown")
         mins = None
         unreach = [e["t"] for e in (d2.get("deviceAlerts") or []) if "UNREACHABLE" in str(e.get("key")) and start - 6 * 3600e3 <= e["t"] <= start]
         if unreach:
@@ -405,7 +406,7 @@ def power_events(managed, state, t, d2, alert):
 
 
 def camera_summary(c, alert):
-    if not c:
+    if not c or not c.get("total"):
         return None
     off = [x["name"] for x in c.get("cameras") or [] if not x.get("online")]
     notrec = [x["name"] for x in c.get("cameras") or [] if x.get("online") and not x.get("recording")]
