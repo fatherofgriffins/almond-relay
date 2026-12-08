@@ -450,6 +450,26 @@ def summarise(raw):
     offline = [d for d in managed if not is_online(d)]
     updates = [d for d in managed if d.get("updateAvailable") or str(d.get("firmwareStatus", "")).lower() in ("updateavailable", "update_available")]
     gw = [d for d in managed if kind(d) == "gateway"]
+    # devices that were in the system before but have disappeared from it (removed, forgotten or reset)
+    known = state.setdefault("known", {})
+    present = set()
+    for d in managed:
+        did = d.get("id") or d.get("mac")
+        present.add(did)
+        known[did] = {"name": d.get("name") or d.get("model") or "A device", "seen": t}
+    missing = [k for k, v in known.items() if k not in present and t - v.get("seen", t) < 30 * 86400000]
+    for k in list(known):
+        if k not in present and t - known[k].get("seen", t) >= 30 * 86400000:
+            del known[k]
+    missing_names = [known[k]["name"] for k in missing]
+    gone_before = state.setdefault("goneAlerted", {})
+    for k in missing:
+        if not gone_before.get(k):
+            alert("warn", "%s has disappeared from the system (removed, reset or forgotten?)" % known[k]["name"])
+            gone_before[k] = True
+    for k in list(gone_before):
+        if k in present:
+            del gone_before[k]
     for d in managed:
         did, nm = d.get("id") or d.get("mac"), d.get("name") or d.get("model") or "A device"
         was_off = state["offline"].get(did)
@@ -603,6 +623,22 @@ def summarise(raw):
     # status
     gw_down = any(not is_online(d) for d in gw)
     status = "ok"
+    why = []
+    if offline:
+        why.append("Offline: " + ", ".join(d.get("name") or d.get("model") or "a device" for d in offline))
+    if missing_names:
+        why.append("Missing from the system: " + ", ".join(missing_names))
+    if updates:
+        nmu = [d.get("name") or d.get("model") for d in updates if isinstance(d, dict)]
+        why.append("Update waiting" + (" for " + ", ".join(nmu) if nmu else " for %d device%s" % (len(updates), "" if len(updates) == 1 else "s")))
+    if internet and (internet.get("loss") or 0) > 1:
+        why.append("Internet losing %.1f%% of traffic" % internet["loss"])
+    if internet and (internet.get("latency") or 0) > 60:
+        why.append("Internet slow to respond (%d ms)" % internet["latency"])
+    if internet and (internet.get("downtimeMin") or 0) >= 10:
+        why.append("Internet down for %d minutes" % internet["downtimeMin"])
+    if missing_names and status == "ok":
+        status = "warn"
     if offline or updates or (internet and ((internet.get("loss") or 0) > 1 or (internet.get("latency") or 0) > 60)):
         status = "warn"
     if gw_down or any(kind(d) == "switch" for d in offline) or len(offline) >= 3 or \
@@ -644,11 +680,11 @@ def summarise(raw):
     save_json(statep, state)
 
     rec = {"clientId": cid, "site": cfg["client"], "consoleId": hashlib.sha256(str(host.get("id")).encode()).hexdigest()[:8], "checkedAt": t,
-           "status": status, "collector": VERSION,
+           "status": status, "statusWhy": why, "collector": VERSION,
            "devices": {"total": len(managed), "online": len(online), "offline": len(offline), "updates": len(updates),
                        "aps": int(num(counts.get("wifiDevice"))) or sum(1 for d in managed if kind(d) == "ap"),
                        "switches": int(num(counts.get("wiredDevice"))) or sum(1 for d in managed if kind(d) == "switch"),
-                       "offlineNames": [d.get("name") or d.get("model") for d in offline]},
+                       "offlineNames": [d.get("name") or d.get("model") for d in offline], "missingNames": missing_names},
            "wifi": {"clients": wifi_clients, "weak": weak, "retry": num(pct.get("txRetry")) or None, "aps": aps,
                     "experience": extra.get("wifiExperience"), "connect": extra.get("connect"), "bands": extra.get("bands"),
                     "neighbours": extra.get("neighbours")},
