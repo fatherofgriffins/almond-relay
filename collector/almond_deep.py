@@ -496,6 +496,21 @@ def collect(key, host_id):
         top = sorted(cats.items(), key=lambda x: -x[1])
         out["usage"] = {"days": 7, "totalGB": round(total / 1e9, 1),
                         "byType": [{"type": k, "pct": round(100 * v / total, 1), "gb": round(v / 1e9, 1)} for k, v in top[:8]]}
+        # what's inside "Network services" (Shaun's app only, 8 Dec 2026): protocol / app names, whole network
+        ns = {}
+        for a in traffic.get("total_usage_by_app") or []:
+            if CATS.get(int(n(a.get("category"), 255))) != "Network services":
+                continue
+            ap = a.get("application")
+            nm = (a.get("name") or a.get("application_name") or a.get("app_name")
+                  or (ap.get("name") if isinstance(ap, dict) else None)
+                  or "Unnamed (%s.%s)" % (a.get("category"), ap if not isinstance(ap, dict) else ap.get("id")))
+            ns[nm] = ns.get(nm, 0) + n(a.get("total_bytes"))
+        if ns:
+            out["usage"]["networkServices"] = [{"name": k, "gb": round(v / 1e9, 2)} for k, v in sorted(ns.items(), key=lambda x: -x[1])[:12]]
+        first = (traffic.get("total_usage_by_app") or [None])[0]
+        if isinstance(first, dict):
+            out["usage"]["appKeys"] = sorted(first.keys())[:20]
     return out
 
 
