@@ -524,7 +524,18 @@ def cameras(key, host_id, now_ms):
                      "recording": bool(c.get("isRecording")), "mode": rs.get("mode"),
                      "days": days, "lastSeen": c.get("lastSeen"),
                      "wifi": bool(c.get("isWirelessUplinkEnabled")) and not (c.get("wiredConnectionState") or {}).get("phyRate"),
-                     "signal": ((c.get("stats") or {}).get("wifiQuality")) if c.get("isWirelessUplinkEnabled") else None})
+                     "signal": ((c.get("stats") or {}).get("wifiQuality")) if c.get("isWirelessUplinkEnabled") else None,
+                     # Shaun's detail view (8 Dec 2026): how it's connected and what it records
+                     "linkMbps": n((c.get("wiredConnectionState") or {}).get("phyRate")) or n(c.get("phyRate")) or None,
+                     "via": (c.get("wifiConnectionState") or {}).get("apName"),
+                     "resolution": c.get("currentResolution") or ("4K" if c.get("is4K") else "2K" if c.get("is2K") else None),
+                     "bitrateKbps": round(n(((c.get("channels") or [{}])[0] or {}).get("bitrate")) / 1000) or None,
+                     "fps": n(((c.get("channels") or [{}])[0] or {}).get("fps")) or None,
+                     "gbPerDay": round(n(c.get("hqBytesPerDay")) / 1e9, 1) or None,
+                     "usedGB": round(n(((c.get("stats") or {}).get("storage") or {}).get("used")) / 1e9) or None,
+                     "upSince": c.get("upSince"), "lastMotion": c.get("lastMotion"),
+                     "firmware": c.get("firmwareVersion"), "updating": bool(c.get("isDownloadingFW") or c.get("isUpdating")),
+                     "isDark": bool(c.get("isDark"))})
     if not rows and not nvr:
         return None
     healthy = [d for d in disks if str(d.get("healthy")).lower() in ("good", "true", "healthy", "ok")]
@@ -539,4 +550,15 @@ def cameras(key, host_id, now_ms):
             "diskProblem": bool(bad) or (bool(disks) and len(healthy) < len(disks)),
             "driveState": nvr.get("hardDriveState"), "raid": si.get("type"),
             "motionOnly": bool(nvr.get("isRecordingMotionOnly")), "recordingDisabled": bool(nvr.get("isRecordingDisabled")),
+            "recorder": nvr.get("marketName") or nvr.get("hostShortname") or nvr.get("hostType"),
+            "sizeTB": round(n(si.get("size")) / 1e12, 1) or None, "usedTB": round(n(si.get("used")) / 1e12, 1) or None,
+            "freeTB": round(n(si.get("available")) / 1e12, 2) if si.get("available") is not None else None,
+            "writeMBs": round(n(st.get("recordingRate")) / 1e3, 1) if st.get("recordingRate") is not None else None,
+            "cpuTemp": ((nvr.get("systemInfo") or {}).get("cpu") or {}).get("temperature"),
+            "drives": [{"slot": d.get("slot"), "model": d.get("model"), "type": d.get("type"),
+                        "sizeTB": round(n(d.get("size")) / 1e12, 1) or None, "rpm": d.get("rpm"),
+                        "healthy": str(d.get("healthy") or "").lower() in ("good", "true", "healthy", "ok"),
+                        "state": d.get("state"), "tempC": d.get("temperature"),
+                        "hours": d.get("poweronhrs"), "badSectors": n(d.get("bad_sector")),
+                        "action": d.get("action"), "progress": d.get("progress")} for d in us][:12],
             "cameras": rows[:24]}
