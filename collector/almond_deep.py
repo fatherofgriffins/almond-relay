@@ -4,6 +4,7 @@ neighbouring networks, internet speed tests and outages, threat protection, and 
 type of application. Everything is reduced to network-level numbers here, before it is
 saved: no names, MAC or IP addresses of anyone's devices."""
 import json
+import re
 import subprocess
 import time
 
@@ -323,6 +324,22 @@ def collect(key, host_id):
         ips = next((r for r in rows if r.get("key") == "ips"), {}) or {}
         out["protection"] = {"adBlocking": bool(ips.get("ad_blocking_enabled")), "dnsFiltering": bool(ips.get("dns_filtering")),
                              "honeypot": bool(ips.get("honeypot_enabled")), "categories": len(ips.get("enabled_categories") or [])}
+    except Exception:
+        pass
+    # Network 9+: ad blocking lives in Content Filter policies (Settings > CyberSecure > Content Filter)
+    try:
+        cf = call(base + "/v2/api/site/%s/content-filtering" % site, key)
+        pols = cf if isinstance(cf, list) else ((cf or {}).get("data") or [])
+        def on(pol, pat):
+            return any(re.search(pat, str(k), re.I) and v is True for k, v in pol.items())
+        live = [x for x in pols if isinstance(x, dict) and x.get("enabled", True) is not False]
+        prot = out.setdefault("protection", {})
+        prot["filterPolicies"] = len(live)
+        if any(on(x, r"ad.?block") for x in live):
+            prot["adBlocking"] = True
+        if any(on(x, r"safe.?search") for x in live):
+            prot["safeSearch"] = True
+        prot["policyKeys"] = sorted({str(k) for x in live for k in x.keys() if not re.search(r"mac|ip|id$|_id|client|device|network", str(k), re.I)})[:40]
     except Exception:
         pass
 
