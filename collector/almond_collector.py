@@ -285,6 +285,11 @@ def collect(key, only=None, ids=None):
             except Exception as e:
                 log("probe4: %s" % str(e)[:120])
             try:
+                import almond_probe5
+                almond_probe5.run(key, hid, cfg["client"], OUT)
+            except Exception as e:
+                log("probe5: %s" % str(e)[:120])
+            try:
                 import almond_probe3
                 almond_probe3.run(key, hid, cfg["client"], OUT)
             except Exception as e:
