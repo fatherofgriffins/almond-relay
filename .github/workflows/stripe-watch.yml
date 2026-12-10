@@ -13,19 +13,18 @@ jobs:
       - uses: actions/checkout@v4
       - name: Last fingerprint
         run: |
-          git fetch -q origin watch && git show origin/watch:stripe.sig > stripe.sig 2>/dev/null || true
+          git fetch -q origin watch && git show origin/watch:stripe.json > stripe.json 2>/dev/null || true
       - name: Check Stripe
         env:
           STRIPE_READ_KEY: ${{ secrets.STRIPE_READ_KEY }}
-          ROUTINE_DD_URL: ${{ secrets.ROUTINE_DD_URL }}
-          ROUTINE_DD_TOKEN: ${{ secrets.ROUTINE_DD_TOKEN }}
+          ALMOND_NTFY_TOPIC: ${{ secrets.ALMOND_NTFY_TOPIC }}
         run: python3 collector/stripe_watch.py
       - name: Save fingerprint
         if: always()
         run: |
-          [ -f stripe.sig ] || exit 0
-          cp stripe.sig /tmp/stripe.sig
+          [ -f stripe.json ] || exit 0
+          cp stripe.json /tmp/stripe.json
           git config user.name "almond-relay"; git config user.email "relay@almond.invalid"
           if git ls-remote --exit-code --heads origin watch >/dev/null; then git fetch -q origin watch && git checkout -q -B watch origin/watch; else git checkout -q --orphan watch && git rm -rfq . ; fi
-          cp /tmp/stripe.sig stripe.sig && git add stripe.sig
+          cp /tmp/stripe.json stripe.json && git add stripe.json
           git diff --cached --quiet || (git commit -qm "fingerprint" && git push -q origin watch)
