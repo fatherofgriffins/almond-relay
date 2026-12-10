@@ -1,0 +1,14 @@
+name: Test alert
+on: workflow_dispatch
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send a test notification
+        env:
+          TOPIC: ${{ secrets.ALMOND_NTFY_TOPIC }}
+        run: |
+          if [ -z "$TOPIC" ]; then echo "::error::ALMOND_NTFY_TOPIC secret is empty"; exit 1; fi
+          curl -sf -H "Title: Almond IT monitoring" -H "Tags: white_check_mark" \
+            -d "Test from Almond IT: alerts are set up. You'll hear from me here when a site goes down, needs a look, or comes back." \
+            "https://ntfy.sh/$TOPIC" > /dev/null && echo sent
