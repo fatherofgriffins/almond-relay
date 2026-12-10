@@ -47,10 +47,11 @@ def main():
     if not old:
         print("first run: fingerprint saved")
         return
-    if old == sig:
+    weekly = time.gmtime(NOW).tm_wday == 0 and time.gmtime(NOW).tm_hour == 8  # Monday safety check, once a week
+    if old == sig and not weekly:
         print("no change")
         return
-    print("Stripe changed")
+    print("Stripe changed" if old != sig else "weekly safety check")
     if not (URL and TOKEN):
         print("::warning::ROUTINE_DD_URL / ROUTINE_DD_TOKEN not set, so the Direct Debit task was not woken")
         return
