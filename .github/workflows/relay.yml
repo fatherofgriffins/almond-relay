@@ -39,11 +39,18 @@ jobs:
         run: |
           python3 collector/almond_collector.py > /dev/null 2>&1 || echo "::warning::Collector reported a problem (details are in the encrypted log)"
           tail -n 800 work/out/collector.log > work/out/c.tmp 2>/dev/null && mv work/out/c.tmp work/out/collector.log || true
+      - name: Hub packs and alerts
+        env:
+          ALMOND_DATA_DIR: ${{ github.workspace }}/work/state
+          ALMOND_OUT_DIR: ${{ github.workspace }}/work/out
+          ALMOND_NTFY_TOPIC: ${{ secrets.ALMOND_NTFY_TOPIC }}
+        run: |
+          python3 collector/almond_post.py > /dev/null 2>&1 || echo "::warning::Hub packs or alerts reported a problem"
       - name: Encrypt and save
         run: |
           set +x
           K=$(openssl rand -hex 32)
-          tar czf - -C work/out monitor collector.log $( [ -d work/out/probe ] && echo probe ) 2>/dev/null | openssl enc -aes-256-cbc -pbkdf2 -iter 10000 -pass pass:$K -out data/readings.bin
+          tar czf - -C work/out monitor collector.log $( [ -d work/out/hubpack ] && echo hubpack ) $( [ -d work/out/probe ] && echo probe ) 2>/dev/null | openssl enc -aes-256-cbc -pbkdf2 -iter 10000 -pass pass:$K -out data/readings.bin
           printf '%s' "$K" | openssl pkeyutl -encrypt -pubin -inkey relay-pub.pem -out data/readings.key
           printf '%s' "$K" | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ALMOND_CONFIG_KEY -a -A -out data/readings.key2
           tar czf - -C work state 2>/dev/null | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -pass env:ALMOND_UNIFI_KEY -out data/state.bin
