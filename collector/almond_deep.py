@@ -572,19 +572,27 @@ def cameras(key, host_id, now_ms):
 
 
 def detections(key, host_id, now_ms, names, detecting):
-    """Unique faces and number plates per camera, today / last 7 days / last 30 days (Shaun, 8 Dec 2026).
-    COUNTS ONLY: plate text and face ids are only compared in memory during this run, never written anywhere.
-    A face counts once per Protect face group; a plate once per plate read. Totals count each one once across
-    the whole property. Returns None when no camera has face or plate detection switched on."""
+    """Faces and number plates per camera, today / last 7 days / last 30 days (Shaun, 8 and 10 Dec 2026).
+    COUNTS ONLY: plate text, saved names and face ids are only compared in memory during this run, never written anywhere.
+    Plates are counted three ways:
+      plates    every different plate read;
+      platesIn  plates read during a "Line crossing" detection on the same camera (Protect type smartDetectLine), i.e.
+                vehicles that came onto the drive rather than passing by;
+      visitors  platesIn minus plates the owners have saved with a name in Protect (their own and family cars).
+    Faces: Protect gives most sightings their own id, so face counts are a trial for Shaun's app only. Faces from
+    cameras in FACE_SKIP (the family's own areas) are left out of the whole-property total.
+    Returns None when no camera has face or plate detection switched on."""
     if not detecting:
         return None
+    FACE_SKIP = ("garage", "back garden")
     base = "%s/v1/connector/consoles/%s/proxy/protect/api/events" % (API, host_id)
     t0 = now_ms - 30 * 864e5
     lt = time.localtime(now_ms / 1000)
     today0 = (now_ms / 1000 - lt.tm_hour * 3600 - lt.tm_min * 60 - lt.tm_sec) * 1000
     spans = {"today": today0, "week": now_ms - 7 * 864e5, "month": t0}
-    per, tot = {}, {}
-    end, pages = now_ms, 0
+    norm = lambda x: "".join(ch for ch in str(x or "").lower() if ch.isalnum())
+    faces, reads, lines = [], [], {}
+    end, pages, nline, nknown = now_ms, 0, 0, 0
     while pages < 25:
         ev = call("%s?start=%d&end=%d&limit=1000&orderDirection=DESC" % (base, t0, end), key)
         evs = ev if isinstance(ev, list) else ((ev or {}).get("data") or [])
@@ -593,27 +601,56 @@ def detections(key, host_id, now_ms, names, detecting):
         for e in evs:
             at = n(e.get("start"))
             cam = names.get(e.get("camera")) or "Camera"
+            st = e.get("smartDetectTypes") or []
+            is_line = e.get("type") == "smartDetectLine"
+            if is_line and ("licensePlate" in st or "vehicle" in st):
+                nline += 1
+                lines.setdefault(cam, []).append((at - 30000, n(e.get("end")) or at) )
             for th in ((e.get("metadata") or {}).get("detectedThumbnails") or []):
                 if not isinstance(th, dict):
                     continue
-                kind = "faces" if th.get("type") == "face" else "plates" if th.get("type") in ("vehicle", "licensePlate") else None
-                if not kind:
-                    continue
-                ident = (th.get("group") or {}).get("id") if kind == "faces" else th.get("name")
-                if not ident:
-                    continue
-                h = hashlib.sha256(str(ident).encode()).digest()[:8]  # compared in memory only
-                for sp, since in spans.items():
-                    if at >= since:
-                        per.setdefault(cam, {}).setdefault(kind, {}).setdefault(sp, set()).add(h)
-                        tot.setdefault(kind, {}).setdefault(sp, set()).add(h)
+                if th.get("type") == "face":
+                    gid = (th.get("group") or {}).get("id")
+                    if gid:
+                        faces.append((cam, at, hashlib.sha256(str(gid).encode()).digest()[:8]))
+                elif th.get("type") in ("vehicle", "licensePlate") and th.get("name"):
+                    plate = norm(th.get("name"))
+                    mn = (th.get("group") or {}).get("matchedName") or (th.get("attributes") or {}).get("matchedName")
+                    known = bool(mn) and norm(mn) != plate
+                    nknown += 1 if known else 0
+                    reads.append((cam, at, hashlib.sha256(plate.encode()).digest()[:8], known, is_line))
         pages += 1
         oldest = min(n(e.get("start")) for e in evs)
         if len(evs) < 1000 or oldest <= t0:
             break
         end = oldest - 1
         time.sleep(0.4)
+    per, tot = {}, {}
+
+    def add(cam, kind, at, h):
+        for sp, since in spans.items():
+            if at >= since:
+                if cam:
+                    per.setdefault(cam, {}).setdefault(kind, {}).setdefault(sp, set()).add(h)
+                tot.setdefault(kind, {}).setdefault(sp, set()).add(h)
+    for cam, at, h in faces:
+        add(cam, "faces", at, h) if cam.lower() not in FACE_SKIP else add(None, "facesSkipped", at, h)
+        if cam.lower() in FACE_SKIP:
+            per.setdefault(cam, {}).setdefault("faces", {})
+            for sp, since in spans.items():
+                if at >= since:
+                    per[cam]["faces"].setdefault(sp, set()).add(h)
+    known_plates = {h for cam, at, h, k, il in reads if k}
+    for cam, at, h, known, il in reads:
+        add(cam, "plates", at, h)
+        came_in = il or any(a <= at <= b + 30000 for a, b in lines.get(cam, []))
+        if came_in:
+            add(cam, "platesIn", at, h)
+            if h not in known_plates:
+                add(cam, "visitors", at, h)
+    tot.pop("facesSkipped", None)
     cnt = lambda d: {k: {sp: len(s) for sp, s in v.items()} for k, v in d.items()}
     return {"cameras": [{"name": c, **cnt(v)} for c, v in sorted(per.items())],
             "total": cnt(tot), "detecting": sorted(names.get(c.get("id")) or "Camera" for c in detecting),
-            "pagesRead": pages}
+            "facesLeftOut": [c for c in sorted(per) if c.lower() in FACE_SKIP],
+            "lineEvents": nline, "savedPlateReads": nknown, "pagesRead": pages}

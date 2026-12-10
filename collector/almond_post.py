@@ -82,6 +82,11 @@ def extras(m):
         x["cameras"] = dict(pick(c, ["total", "online", "recording", "daysKept", "storageUsedPct", "recycling", "disks",
                                      "disksOk", "diskProblem", "raid"]),
                             cameras=[pick(k, ["name", "online", "recording", "days", "mode"]) for k in (c.get("cameras") or [])][:24])
+        det = c.get("detections") or {}
+        tot = det.get("total") or {}
+        if tot.get("plates"):  # number plates only, as totals (faces stay in Shaun's app for now)
+            x["cameras"]["vehicles"] = {k: tot.get(k) or {} for k in ("plates", "platesIn", "visitors")}
+            x["cameras"]["vehicles"]["lineCrossing"] = bool(det.get("lineEvents"))
     x["power"] = {"days": p.get("days"),
                   "events": [dict(pick(e, ["at", "scope", "cause", "devices", "total", "minutes"]), names=(e.get("names") or [])[:8])
                              for e in (p.get("events") or [])]}
