@@ -63,7 +63,7 @@ def network(m):
         "devices": pick(dv, ["online", "total", "offlineNames"]),
         "internet": pick(i, ["uptime", "latency", "outages24h", "monthGB"]),
         "security": dict(pick(s, ["ipsOn", "signatures"]),
-                         threats7d={"count": ((s.get("threats7d") or {}).get("count"))},
+                         threats7d=((s.get("threats7d") or {}).get("count") if isinstance(s.get("threats7d"), dict) else s.get("threats7d")) or 0,
                          geo={"days": geo.get("days"), "events": geo.get("events"),
                               "points": [pick(p, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "cats"])
                                          for p in (geo.get("points") or [])][:40]}),
