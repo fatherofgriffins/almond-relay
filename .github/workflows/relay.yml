@@ -46,6 +46,20 @@ jobs:
           ALMOND_NTFY_TOPIC: ${{ secrets.ALMOND_NTFY_TOPIC }}
         run: |
           python3 collector/almond_post.py > /dev/null 2>&1 || echo "::warning::Hub packs or alerts reported a problem"
+      - name: Stripe watch
+        env:
+          STRIPE_READ_KEY: ${{ secrets.STRIPE_READ_KEY }}
+          ALMOND_NTFY_TOPIC: ${{ secrets.ALMOND_NTFY_TOPIC }}
+          STATE_FILE: /tmp/stripe.json
+        run: |
+          # payment alerts (11 Dec 2026): runs here because the relay runs reliably every 30 minutes
+          curl -sf https://raw.githubusercontent.com/fatherofgriffins/almond-relay/watch/stripe.json -o /tmp/stripe.json || rm -f /tmp/stripe.json
+          python3 collector/stripe_watch.py > /dev/null 2>&1 || { echo "::warning::Stripe watch reported a problem"; exit 0; }
+          [ -f /tmp/stripe.json ] || exit 0
+          H="$(git config --get http.https://github.com/.extraheader || true)"
+          rm -rf /tmp/w && mkdir /tmp/w && cd /tmp/w && git init -q -b watch && cp /tmp/stripe.json . && git add stripe.json
+          git -c user.name=almond-relay -c user.email=relay@almond.invalid commit -qm "fingerprint"
+          git -c http.extraheader="$H" push -qf "https://github.com/${{ github.repository }}" watch > /dev/null 2>&1 || echo "::warning::Could not save the Stripe fingerprint"
       - name: Encrypt and save
         run: |
           set +x

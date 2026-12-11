@@ -1,8 +1,6 @@
 name: Stripe watch
 on:
-  schedule:
-    - cron: "41 * * * *"
-  workflow_dispatch:
+  workflow_dispatch:   # manual only: the relay runs the watcher every 30 minutes (11 Dec 2026)
 permissions:
   contents: write
 concurrency: stripe-watch
@@ -25,6 +23,6 @@ jobs:
           [ -f stripe.json ] || exit 0
           cp stripe.json /tmp/stripe.json
           git config user.name "almond-relay"; git config user.email "relay@almond.invalid"
-          if git ls-remote --exit-code --heads origin watch >/dev/null; then git fetch -q origin watch && git checkout -q -B watch origin/watch; else git checkout -q --orphan watch && git rm -rfq . ; fi
+          rm -f stripe.json; if git ls-remote --exit-code --heads origin watch >/dev/null; then git fetch -q origin watch && git checkout -q -f -B watch origin/watch; else git checkout -q --orphan watch && git rm -rfq . ; fi
           cp /tmp/stripe.json stripe.json && git add stripe.json
           git diff --cached --quiet || (git commit -qm "fingerprint" && git push -q origin watch)
