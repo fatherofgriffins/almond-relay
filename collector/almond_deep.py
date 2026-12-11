@@ -100,6 +100,8 @@ def struggling(sta, apn, limit=12):
         sig = int(n(sig)) if sig is not None else None
         band = BANDS.get(c.get("radio"), c.get("radio"))
         name = c.get("name") or c.get("hostname") or ""
+        # some appliances (e.g. Miele) put their hardware address in their name: keep the name, show only the last 4
+        name = _re.sub(r"[-_ ]?([0-9A-Fa-f]{10,})", lambda m: " (…%s)" % m.group(1)[-4:].upper(), name).strip()
         oui = (c.get("oui") or "").strip()
         k = _kind(name, oui)
         rows.append({"id": hashlib.sha256(str(c.get("mac")).encode()).hexdigest()[:8],

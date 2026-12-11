@@ -17,6 +17,7 @@ TOPIC = os.environ.get("ALMOND_NTFY_TOPIC", "").strip()
 NOW = int(time.time() * 1000)
 MAC = re.compile(r"\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b|\b[0-9a-f]{12}\b", re.I)
 IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+NAMES_OK = {"mwuvifkhljvfb8"}  # Ashwell Hall: David agreed device names may show on his hub (11 Dec 2026)
 
 
 def pick(d, keys):
@@ -55,7 +56,7 @@ def network(m):
     w, s, i, dv = m.get("wifi") or {}, m.get("security") or {}, m.get("internet") or {}, m.get("devices") or {}
     geo = s.get("geo") or {}
     ser = m.get("series") or {}
-    return {
+    out = {
         "checkedAt": m.get("checkedAt"), "clientId": m.get("clientId"), "site": m.get("site"), "status": m.get("status"),
         "wifi": dict(pick(w, ["experience", "clients", "connect", "bands", "neighbours"]),
                      aps=[pick(a, ["name", "online", "clients", "experience", "signal", "weakestSignal", "interference",
@@ -72,6 +73,11 @@ def network(m):
                    "1m": bucket(ser.get("1m"), 86400)},
         "yearly": m.get("yearly"),
     }
+    if m.get("clientId") in NAMES_OK:  # clients who have agreed to device names on their hub (Ashwell Hall, 11 Dec 2026)
+        st = m.get("struggling") or {}
+        rows = st.get("devices") if isinstance(st, dict) else st
+        out["struggling"] = [pick(r, ["name", "kind", "ap", "band", "signal", "retry", "cause"]) for r in (rows or [])][:12]
+    return out
 
 
 def extras(m):
