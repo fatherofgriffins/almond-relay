@@ -32,6 +32,12 @@ def call(url, key, body=None):
         return None
 
 
+def mbps(v):
+    """UniFi's "avg_rx_rate_bps" fields hold BYTES per second despite the name (checked 15 Dec 2026: summed over 30 days they
+    match rx_bytes exactly). Always use this to show a rate, so charts are in real megabits per second."""
+    return round(n(v) * 8 / 1e6, 1)
+
+
 def n(v, d=0.0):
     try:
         return float(v)
@@ -392,8 +398,8 @@ def collect(key, host_id):
         if sig is None and r.get("rssi") is not None:
             sig = n(r.get("rssi")) - 95
         sig = n(sig) if sig is not None else -100
-        key = (k, ident)
-        seen[key] = max(seen.get(key, -200), sig)
+        nk = (k, ident)  # not "key": that is the API key, and reusing the name broke every later request (fixed 15 Dec 2026)
+        seen[nk] = max(seen.get(nk, -200), sig)
     nb = {}
     for (k, ident), sig in seen.items():
         nb[k] = nb.get(k, 0) + 1
@@ -452,7 +458,15 @@ def collect(key, host_id):
             t = int(n(h.get("timestamp")))
             if t:
                 pts[t] = {"lat": h.get("avg_latency_ms"), "loss": h.get("avg_packet_loss_pct"), "dev": h.get("client_count"),
-                          "down": round(n(h.get("avg_rx_rate_bps")) / 1e6, 1) if h.get("avg_rx_rate_bps") is not None else None}
+                          "down": mbps(h.get("avg_rx_rate_bps")) if h.get("avg_rx_rate_bps") is not None else None}
+        # two internet lines: show the main line's response time, not an average of both (each line is in "lines")
+        grp2 = (db.get("wan_activity") or {}).get("activity_by_network_group") or {}
+        used = [g for g, v in grp2.items() if n((v.get("summary") or {}).get("rx_bytes")) > 0]
+        if len(used) > 1 and "WAN" in used:
+            for h in grp2["WAN"].get("history") or []:
+                t = int(n(h.get("timestamp")))
+                if t in pts and h.get("avg_latency_ms") is not None:
+                    pts[t].update({"lat": h.get("avg_latency_ms"), "loss": h.get("avg_packet_loss_pct")})
         acc = {}
         for b, v in ((db.get("wifi_activity") or {}).get("by_radio_band") or {}).items():
             for h in v.get("history") or []:

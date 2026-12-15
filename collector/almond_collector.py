@@ -285,6 +285,12 @@ def collect(key, only=None, ids=None):
             except Exception as e:
                 log("probe4: %s" % str(e)[:120])
             try:
+                import almond_wan
+                almond_wan.probe(key, hid, cfg["clientId"], OUT)
+                deep2["lines"] = almond_wan.collect(key, hid)
+            except Exception as e:
+                log("%s: internet lines not read (%s)" % (cfg["client"], str(e)[:120]))
+            try:
                 import almond_probe5
                 almond_probe5.run(key, hid, cfg["client"], OUT)
             except Exception as e:
@@ -693,6 +699,23 @@ def summarise(raw):
                  "outages": max(int(num((internet or {}).get("outages24h"))), int(num(prev.get("outages")))),
                  "retry": round(sum((a.get("retry") or 0) * (a.get("clients") or 0) for a in aps) / max(1, sum(a.get("clients") or 0 for a in aps)), 1) if aps else None,
                  "runs": int(num(prev.get("runs"))) + 1})
+    # two internet lines (15 Dec 2026): False = checked, only one line in use; None = couldn't be read this time, so keep
+    # the last good reading for up to 2 days rather than have the section come and go on the client's hub
+    lines = d2.get("lines")
+    if lines:
+        state["lines"] = lines
+    elif lines is False:
+        state.pop("lines", None)
+    else:
+        lines = state.get("lines")
+        if lines and t - num(lines.get("at")) > 2 * 86400000:
+            lines = None
+    lines = lines or None
+    if lines:
+        fo = dict(fo or {}, hasBackup=True, mode="both lines in use at once" if lines.get("mode") == "DISTRIBUTED" else "second line on standby",
+                  note="See lines: each line's drops, and whether the other covered, are there. Do not say the backup hasn't been needed without checking lines.events.")
+        if internet is not None:
+            internet["line"] = lines["lines"][0]["name"]
     state["history"] = sorted(hist, key=lambda h: h["d"])[-400:]
     save_json(statep, state)
 
@@ -709,6 +732,7 @@ def summarise(raw):
            "security": extra.get("security"), "usage": extra.get("usage"),
            "struggling": _struggle(d2, cfg),
            "cameras": cams, "power": power, "ups": d2.get("ups"), "failover": fo,
+           "lines": lines,
            "kit": extra.get("wiredKit"), "events24h": extra.get("events24h"),
            "alerts": state["alerts"][:50], "history": state["history"][-30:], "series": d2.get("series") if d2.get("ok") else None,
            "yearly": [[h["d"], h.get("latency"), h.get("loss"), h.get("clients"), h.get("retry"), h.get("experience"), h.get("outages")] for h in state["history"]]}

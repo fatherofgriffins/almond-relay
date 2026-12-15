@@ -62,7 +62,7 @@ def network(m):
                      aps=[pick(a, ["name", "online", "clients", "experience", "signal", "weakestSignal", "interference",
                                    "busy", "retry", "drops", "uplinkMbps"]) for a in (w.get("aps") or [])]),
         "devices": pick(dv, ["online", "total", "offlineNames"]),
-        "internet": pick(i, ["uptime", "latency", "outages24h", "monthGB"]),
+        "internet": pick(i, ["uptime", "latency", "outages24h", "monthGB", "line"]),
         "security": dict(pick(s, ["ipsOn", "signatures"]),
                          threats7d=((s.get("threats7d") or {}).get("count") if isinstance(s.get("threats7d"), dict) else s.get("threats7d")) or 0,
                          geo={"days": geo.get("days"), "events": geo.get("events"),
@@ -78,6 +78,32 @@ def network(m):
         rows = st.get("devices") if isinstance(st, dict) else st
         out["struggling"] = [pick(r, ["name", "kind", "ap", "band", "signal", "retry", "cause"]) for r in (rows or [])][:12]
     return out
+
+
+def lines_pack(L):
+    """Two internet lines, small enough for the hub task to paste (about 4-5 KB). Unpacked by hubkit/linekit.js.
+    ev: [seconds, line 0/1, "d" drop | "l" losing data | "s" slow, seconds down or ms, 1 = moved to the other line + 2 = router restart]
+    h / d: hourly for a day and daily for 30 days: [seconds, ms line 1, ms line 2, GB line 1, GB line 2]."""
+    names = [x["name"] for x in L["lines"]][:2]
+    evs = [e for e in L.get("events") or [] if e.get("line") in names]
+    downs = [e for e in evs if e["type"] == "down"][:80]
+    rest = [e for e in evs if e["type"] != "down"][:50]
+    ev = [[int(e["t"] // 1000), names.index(e["line"]), {"down": "d", "loss": "l", "slow": "s"}[e["type"]], e.get("sec") or e.get("ms") or 0,
+           (1 if e.get("moved") else 0) + (2 if e.get("restart") else 0)] for e in sorted(downs + rest, key=lambda e: -e["t"])]
+
+    def roll(rows, secs):
+        out = {}
+        for r in rows or []:
+            o = out.setdefault(int(r[0] // secs * secs), [[], [], 0.0, 0.0])
+            for i in (0, 1):
+                if r[1 + i] is not None:
+                    o[i].append(r[1 + i])
+                o[2 + i] += r[5 + i] or 0
+        return [[t] + [round(sum(v) / len(v), 1) if v else None for v in o[:2]] + [round(o[2], 2), round(o[3], 2)] for t, o in sorted(out.items())]
+    return {"v": 1, "at": L["at"], "mode": L.get("mode"), "routes": L.get("routes"), "bothDown": L.get("bothDown"), "lastRestart": L.get("lastRestart"),
+            "lines": [pick(x, ["name", "weight", "online", "port", "linkMbps", "latency", "uptime30", "drops30", "downSec30", "longestSec",
+                               "latency30", "loss30", "latencyLimit", "gb30", "gbMonth", "smartQueues", "speedTest"]) for x in L["lines"][:2]],
+            "ev": ev, "h": roll(L.get("s24"), 3600), "d": roll(L.get("s30"), 86400)}
 
 
 def extras(m):
@@ -98,7 +124,10 @@ def extras(m):
                              for e in (p.get("events") or [])]}
     if u:
         x["ups"] = pick(u, ["name", "online", "batteryPct", "runtimeMin", "onBattery"])
-    x["failover"] = pick(f, ["hasBackup", "active", "days"])
+    if m.get("lines"):  # two lines in use: the hub shows "Your Internet" in place of the simple backup card
+        x["lines"] = lines_pack(m["lines"])
+    else:
+        x["failover"] = pick(f, ["hasBackup", "active", "days"])
     x["protection"] = pick(((m.get("security") or {}).get("protection")), ["adBlocking", "dnsFiltering", "honeypot"])
     x["geo"] = {"days": geo.get("days"), "events": geo.get("events"),
                 "points": [pick(q, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "d1", "cats"])
