@@ -141,7 +141,7 @@ def for_hub(dv, names_ok):
     def row(r, keys):
         o = {k: r[k] for k in keys if r.get(k) not in (None, False)}
         L = same.get(r.get("label")) or []
-        o["name"] = r.get("name") if names_ok else r.get("label") + (" %d" % (L.index(r.get("id")) + 1) if len(L) > 1 else "")
+        o["name"] = re.sub(r" [0-9a-f]{2}:[0-9a-f]{2}$", "", r.get("name") or "") if names_ok else r.get("label") + (" %d" % (L.index(r.get("id")) + 1) if len(L) > 1 else "")
         return o
     return {"days": dv.get("days"), "totalGB": dv.get("totalGB"), "checked": dv.get("checked"), "troubled": dv.get("troubled"),
             "hogs": [row(r, ["ap", "wired", "gb", "pct"]) for r in dv.get("hogs") or []],
