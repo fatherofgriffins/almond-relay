@@ -358,6 +358,16 @@ def _struggle(d2, cfg):
     return st
 
 
+def _devlists(d2, cfg):
+    """Biggest users and devices having trouble (almond_devices), with type labels only where names must not be kept."""
+    dv = (d2 or {}).get("devices7d") if (d2 or {}).get("ok") else None
+    if dv and not dv.get("error") and (os.environ.get("ALMOND_ANON_ALL") or cfg.get("anon") or cfg.get("clientId") in load_json(os.path.join(HERE, "anon.json"), [])):
+        import almond_deep
+        import almond_devices
+        return almond_devices.anonymise(dv, almond_deep.LABEL)
+    return dv
+
+
 def _fmt_t(ms):
     return dt.datetime.fromtimestamp(ms / 1000).strftime("%a %-d %b, %H:%M")
 
@@ -730,7 +740,7 @@ def summarise(raw):
                     "neighbours": extra.get("neighbours")},
            "wired": wired_clients, "internet": dict(internet or {}, doubleNat=extra.get("doubleNat")) if internet is not None else None,
            "security": extra.get("security"), "usage": extra.get("usage"),
-           "struggling": _struggle(d2, cfg),
+           "struggling": _struggle(d2, cfg), "deviceLists": _devlists(d2, cfg),
            "cameras": cams, "power": power, "ups": d2.get("ups"), "failover": fo,
            "lines": lines,
            "kit": extra.get("wiredKit"), "events24h": extra.get("events24h"),

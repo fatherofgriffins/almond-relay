@@ -128,6 +128,13 @@ def extras(m):
         x["lines"] = lines_pack(m["lines"])
     else:
         x["failover"] = pick(f, ["hasBackup", "active", "days"])
+    try:
+        import almond_devices
+        dv = almond_devices.for_hub(m.get("deviceLists"), m.get("clientId") in NAMES_OK)
+        if dv:
+            x["devices"] = dv
+    except Exception as e:
+        print("device lists:", str(e)[:100], file=sys.stderr)
     x["protection"] = pick(((m.get("security") or {}).get("protection")), ["adBlocking", "dnsFiltering", "honeypot"])
     x["geo"] = {"days": geo.get("days"), "events": geo.get("events"),
                 "points": [pick(q, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "d1", "cats"])

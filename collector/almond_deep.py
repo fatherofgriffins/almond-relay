@@ -269,11 +269,17 @@ def collect(key, host_id):
             time.sleep(0.4)
         return rows
     ev, upd = {}, []
-    for e in syslog("all", 86400):
+    day = syslog("all", 86400, pages=10)
+    for e in day:
         k = "%s / %s" % (e.get("category") or "?", e.get("key") or e.get("event") or e.get("subcategory") or "?")
         ev[k] = ev.get(k, 0) + 1
         if (e.get("category") or "") == "SOFTWARE_UPDATES" or "FIRMWARE" in str(e.get("key") or ""):
             upd.append(int(n(e.get("timestamp"))))
+    try:
+        import almond_devices
+        out["devices7d"] = almond_devices.build(key, base, site, sta, apn, traffic, day)
+    except Exception as e:  # never let this stop the rest of the reading
+        out["devices7d"] = {"error": str(e)[:120]}
     out["updates24h"] = sorted(upd)[-50:]
     out["events24h"] = dict(sorted(ev.items(), key=lambda x: -x[1])[:25])
     try:
