@@ -9,7 +9,8 @@
    Alert state lives in ALMOND_DATA_DIR/alertstate.json (saved encrypted with the rest of the state).
 Privacy: hub packs carry only equipment names (never people's devices, MACs or IPs); notifications carry site
 names and plain-English alert text only."""
-import json, os, re, sys, time, urllib.request
+import datetime, json, os, re, sys, time, urllib.request
+from zoneinfo import ZoneInfo
 
 OUT = os.environ.get("ALMOND_OUT_DIR", "out")
 STATE = os.environ.get("ALMOND_DATA_DIR", "state")
@@ -18,6 +19,21 @@ NOW = int(time.time() * 1000)
 MAC = re.compile(r"\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b|\b[0-9a-f]{12}\b", re.I)
 IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 NAMES_OK = {"mwuvifkhljvfb8"}  # Ashwell Hall: David agreed device names may show on his hub (11 Dec 2026)
+
+# Demo hubs (17 Dec 2026): clients not on a plan. Their hub pack changes once a day, at the first run after 6am UK, then holds.
+# Shaun's own readings and alerts are not affected. Take a client out of this list when they join a plan.
+DAILY = {"mwgzcz58jmvuug", "mwt94gp6vuevmc", "mxnxfby8sah0k4"}
+
+
+def hold(cid, pack, held, day):
+    """A demo client's pack for today: the one already held, or this new one if today's hasn't been taken yet."""
+    h = held.get(cid) or {}
+    if h.get("day") == day and h.get("pack"):
+        return h["pack"]
+    if pack.get("network"):  # only keep a good reading for the day
+        held[cid] = {"day": day, "pack": pack}
+        return pack
+    return h.get("pack") or pack
 
 
 def pick(d, keys):
@@ -165,6 +181,12 @@ def main():
     packs = os.path.join(OUT, "hubpack")
     os.makedirs(packs, exist_ok=True)
     sites = {}
+    hp = os.path.join(STATE, "demohold.json")
+    try:
+        held = json.load(open(hp))
+    except Exception:
+        held = {}
+    day = (datetime.datetime.now(ZoneInfo("Europe/London")) - datetime.timedelta(hours=6)).strftime("%Y-%m-%d")
     for fn in sorted(os.listdir(mon)) if os.path.isdir(mon) else []:
         if not fn.endswith(".json"):
             continue
@@ -178,8 +200,13 @@ def main():
         pack = {"clientId": cid, "site": m.get("site"), "checkedAt": m.get("checkedAt"), "builtAt": NOW,
                 "network": json.loads(n) if n else None, "extras": json.loads(x) if x else None,
                 "skipped": [k for k, v in (("network", n), ("extras", x)) if not v]}
+        if cid in DAILY:
+            pack = hold(cid, pack, held, day)
         with open(os.path.join(packs, cid + ".json"), "w") as fh:
             json.dump(pack, fh, separators=(",", ":"))
+    os.makedirs(STATE, exist_ok=True)
+    with open(hp, "w") as fh:
+        json.dump({k: v for k, v in held.items() if k in DAILY}, fh, separators=(",", ":"))
     # alerts
     path = os.path.join(STATE, "alertstate.json")
     try:
