@@ -22,7 +22,7 @@ NAMES_OK = {"mwuvifkhljvfb8"}  # Ashwell Hall: David agreed device names may sho
 
 # Demo hubs (17 Dec 2026): clients not on a plan. Their hub pack changes once a day, at the first run after 6am UK, then holds.
 # Shaun's own readings and alerts are not affected. Take a client out of this list when they join a plan.
-DAILY = {"mwgzcz58jmvuug", "mwt94gp6vuevmc", "mxnxfby8sah0k4"}
+DAILY = {"mwgzcz58jmvuug", "mwt94gp6vuevmc", "mxnxfby8sah0k4", "mwcm30zlr18hbv"}
 
 
 def hold(cid, pack, held, day):
