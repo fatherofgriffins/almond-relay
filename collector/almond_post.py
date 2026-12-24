@@ -80,7 +80,7 @@ def network(m):
         "devices": pick(dv, ["online", "total", "offlineNames"]),
         "internet": pick(i, ["uptime", "latency", "outages24h", "monthGB", "line"]),
         "security": dict(pick(s, ["ipsOn", "signatures"]),
-                         threats7d=((s.get("threats7d") or {}).get("count") if isinstance(s.get("threats7d"), dict) else s.get("threats7d")) or 0,
+                         threats7d=(s.get("threats7d") or {}).get("count") if isinstance(s.get("threats7d"), dict) else s.get("threats7d"),
                          geo={"days": geo.get("days"), "events": geo.get("events"),
                               "points": [pick(p, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "cats"])
                                          for p in (geo.get("points") or [])][:40]}),
@@ -152,7 +152,9 @@ def extras(m):
     except Exception as e:
         print("device lists:", str(e)[:100], file=sys.stderr)
     x["protection"] = pick(((m.get("security") or {}).get("protection")), ["adBlocking", "dnsFiltering", "honeypot"])
-    x["geo"] = {"days": geo.get("days"), "events": geo.get("events"),
+    if geo.get("ads7d") is not None:
+        x["ads7d"] = geo["ads7d"]
+    x["geo"] = {"days": geo.get("days"), "events": geo.get("events"), "since": geo.get("since"), "totals": geo.get("totals"), "kinds": geo.get("kinds"),
                 "points": [pick(q, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "d1", "cats"])
                            for q in (geo.get("points") or [])][:40]}
     return x

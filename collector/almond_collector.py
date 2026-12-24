@@ -272,6 +272,15 @@ def collect(key, only=None, ids=None):
         try:
             import almond_deep
             deep2 = almond_deep.collect(key, hid)
+            try:  # blocked connections for the threat map (23 Dec 2026). None = couldn't be read, never shown as "none blocked"
+                import almond_flows
+                fl = almond_flows.collect(key, hid, cfg["clientId"], PRIV) if deep2 and (deep2.get("security") or {}).get("ipsOn") else None
+            except Exception as e:
+                fl = None
+                log("%s: blocked connections not read (%s)" % (cfg["client"], str(e)[:120]))
+            if deep2:
+                deep2["threatGeo"] = fl
+                deep2["threats7d"] = dict(deep2.get("threats7d") or {}, count=fl["totals"]["7"], known=fl["kinds"]["7"].get("Known attacks", 0)) if fl else None
             try:
                 import almond_probe2
                 almond_probe2.run(key, hid, None, cfg["client"], OUT)
@@ -628,9 +637,8 @@ def summarise(raw):
         extra.update({"connect": d2.get("connect"), "bands": d2.get("bands"), "neighbours": d2.get("neighbours"),
                       "security": sec, "usage": d2.get("usage"), "wiredKit": d2.get("wired"), "events24h": d2.get("events24h"),
                       "doubleNat": d2.get("doubleNat")})
-        t7 = (d2.get("threats7d") or {}).get("count") or 0
-        if t7:
-            alert("info", "Threat protection blocked %d attack%s in the last 7 days" % (t7, "" if t7 == 1 else "s"))
+        if (d2.get("threats7d") or {}).get("known"):  # recognised attacks only: everyday probing isn't worth an alert
+            alert("info", "Threat protection stopped a known attack in the last 7 days")
         for wk in d2.get("wired") or []:
             for sp in wk.get("slowPorts") or []:
                 if sp.get("expected"):
