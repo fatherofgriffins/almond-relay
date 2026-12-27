@@ -452,7 +452,8 @@ def collect(key, host_id):
 
     # threat protection
     cs = dash.get("cybersecure") or {}
-    out["security"] = {"ipsOn": bool(cs.get("ips_enabled")), "threats": int(n(cs.get("threats"))), "signatures": int(n(cs.get("signatures"))),
+    # an empty answer means UniFi didn't say (25 Dec 2026: LAM and Ashwell read as "off" once): None, never False
+    out["security"] = {"ipsOn": bool(cs.get("ips_enabled")) if "ips_enabled" in cs else None, "threats": int(n(cs.get("threats"))), "signatures": int(n(cs.get("signatures"))),
                        "subscription": bool(cs.get("has_subscription"))}
     out["updatesWaiting"] = int(n(dash.get("upgradable_device_count")))
 

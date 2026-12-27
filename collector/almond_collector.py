@@ -274,7 +274,17 @@ def collect(key, only=None, ids=None):
             deep2 = almond_deep.collect(key, hid)
             try:  # blocked connections for the threat map (23 Dec 2026). None = couldn't be read, never shown as "none blocked"
                 import almond_flows
-                fl = almond_flows.collect(key, hid, cfg["clientId"], PRIV) if deep2 and (deep2.get("security") or {}).get("ipsOn") else None
+                sec2 = (deep2 or {}).get("security")
+                ipsp = os.path.join(PRIV, "flows", "ips-%s.json" % cfg["clientId"])
+                if sec2 is not None and sec2.get("ipsOn") is None:  # UniFi didn't say: keep the last answer from the past 2 days
+                    last = load_json(ipsp, {})
+                    if now_ms() - int(last.get("at") or 0) < 2 * 86400000:
+                        sec2["ipsOn"] = last.get("on")
+                        log("%s: threat protection status not returned, kept the last reading" % cfg["client"])
+                elif sec2 is not None:
+                    os.makedirs(os.path.dirname(ipsp), exist_ok=True)
+                    save_json(ipsp, {"on": bool(sec2.get("ipsOn")), "at": now_ms()})
+                fl = almond_flows.collect(key, hid, cfg["clientId"], PRIV) if sec2 and sec2.get("ipsOn") else None
             except Exception as e:
                 fl = None
                 log("%s: blocked connections not read (%s)" % (cfg["client"], str(e)[:120]))

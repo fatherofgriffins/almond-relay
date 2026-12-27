@@ -82,7 +82,7 @@ def network(m):
         "security": dict(pick(s, ["ipsOn", "signatures"]),
                          threats7d=(s.get("threats7d") or {}).get("count") if isinstance(s.get("threats7d"), dict) else s.get("threats7d"),
                          geo={"days": geo.get("days"), "events": geo.get("events"),
-                              "points": [pick(p, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "cats"])
+                              "points": [pick(p, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7"])
                                          for p in (geo.get("points") or [])][:40]}),
         "usage": pick(m.get("usage"), ["days", "totalGB", "byType"]),
         "series": {"cols": ser.get("cols"), "1d": bucket(ser.get("1d"), 1800), "1w": bucket(ser.get("1w"), 10800),
@@ -122,6 +122,20 @@ def lines_pack(L):
             "ev": ev, "h": roll(L.get("s24"), 3600), "d": roll(L.get("s30"), 86400)}
 
 
+# what blocked connections were after, as one letter each, so the per-country breakdown stays small (27 Dec 2026).
+# threat_live.js has the same letters; it grades them High / Medium / Low.
+KIND = {"Known attacks": "K", "Remote access (SSH, Telnet, remote desktop)": "R", "Databases and file shares": "D", "Building and device controls": "B",
+        "Web and router login pages": "W", "Cameras and recorders": "C", "Phone systems and email": "P", "Random probing": "S"}
+
+
+def cats_pack(c):
+    """{"1": {kind: n}, ...} -> {"1": "K3 S40", ...}; old flat {kind: n} (before 27 Dec) is dropped."""
+    if not isinstance(c, dict) or not all(isinstance(v, dict) for v in c.values()):
+        return None
+    out = {r: " ".join("%s%d" % (KIND[k], v) for k, v in sorted(d.items(), key=lambda x: -x[1]) if k in KIND and v) for r, d in c.items()}
+    return {r: s for r, s in out.items() if s} or None
+
+
 def extras(m):
     c, p, u, f = m.get("cameras"), m.get("power") or {}, m.get("ups"), m.get("failover") or {}
     geo = (m.get("security") or {}).get("geo") or {}
@@ -154,9 +168,12 @@ def extras(m):
     x["protection"] = pick(((m.get("security") or {}).get("protection")), ["adBlocking", "dnsFiltering", "honeypot"])
     if geo.get("ads7d") is not None:
         x["ads7d"] = geo["ads7d"]
-    x["geo"] = {"days": geo.get("days"), "events": geo.get("events"), "since": geo.get("since"), "totals": geo.get("totals"), "kinds": geo.get("kinds"),
-                "points": [pick(q, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "d1", "cats"])
-                           for q in (geo.get("points") or [])][:40]}
+    pts = [pick(q, ["country", "countryName", "city", "lat", "lon", "count", "blocked", "d7", "d1"]) for q in (geo.get("points") or [])][:40]
+    for q, src in zip(pts[:15], (geo.get("points") or [])[:15]):  # the breakdown for the 15 busiest countries
+        k = cats_pack(src.get("cats"))
+        if k:
+            q["k"] = k
+    x["geo"] = {"days": geo.get("days"), "events": geo.get("events"), "since": geo.get("since"), "totals": geo.get("totals"), "kinds": geo.get("kinds"), "points": pts}
     return x
 
 

@@ -103,7 +103,22 @@ def _pull(key, base, t0, t1, **k):
     return rows
 
 
+def seen(st, rows, ips):
+    """Field names (never values) and UniFi's own risk labels, so the risk grading can follow UniFi's later (27 Dec 2026)."""
+    s = st.setdefault("seen", {"keys": [], "ipsKeys": [], "risk": {}})
+    for x in rows[:200]:
+        s["keys"] = sorted(set(s["keys"]) | set(x))[:80]
+        for k in ("ips", "threat", "signature"):
+            if isinstance(x.get(k), dict):
+                s["ipsKeys"] = sorted(set(s["ipsKeys"]) | {k + "." + j for j in x[k]})[:80]
+        r = x.get("risk")
+        if isinstance(r, str) and len(r) < 20:
+            r = ("ips:" if ips else "fw:") + r.lower()
+            s["risk"][r] = s["risk"].get(r, 0) + 1
+
+
 def tally(st, rows, ips=False):
+    seen(st, rows, ips)
     for x in rows:
         pol = x.get("policies") or []
         if ips:
@@ -143,17 +158,19 @@ def summary(st, now):
             age = now - (int(t) + 1) * ms
             for cc, ks in ccs.items():
                 n = sum(ks.values())
-                p = pts.setdefault(cc, {"country": cc, "countryName": CC[cc][0], "city": None, "lat": CC[cc][1], "lon": CC[cc][2], "count": 0, "blocked": 0, "d7": 0, "d1": 0, "cats": {}})
+                p = pts.setdefault(cc, {"country": cc, "countryName": CC[cc][0], "city": None, "lat": CC[cc][1], "lon": CC[cc][2], "count": 0, "blocked": 0, "d7": 0, "d1": 0,
+                                        "cats": {"1": {}, "7": {}, "30": {}}})
                 for r, f, lim in (("30", "count", 30), ("7", "d7", 7), ("1", "d1", 1)):
                     if age < lim * 86400000 - (3600000 if lim == 1 else 0):
                         p[f] += n
                         for k, v in ks.items():
                             kinds[r][k] = kinds[r].get(k, 0) + v
+                            p["cats"][r][k] = p["cats"][r].get(k, 0) + v
     out = [p for p in sorted(pts.values(), key=lambda p: -p["count"]) if p["count"]]
     for p in out:
         p["blocked"] = p["count"]
-        del p["cats"]
-    top = lambda d: dict(sorted(d.items(), key=lambda x: -x[1])[:6])
+        p["cats"] = {r: d for r, d in p["cats"].items() if d}  # what each country was after, per range, for the map's breakdown
+    top = lambda d: dict(sorted(d.items(), key=lambda x: -x[1])[:8])
     tot = {"1": sum(p["d1"] for p in out), "7": sum(p["d7"] for p in out), "30": sum(p["count"] for p in out)}
     return {"days": 30, "events": tot["30"], "since": st["since"], "totals": tot, "kinds": {r: top(d) for r, d in kinds.items()}, "points": out}
 
