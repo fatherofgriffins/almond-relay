@@ -174,6 +174,9 @@ def extras(m):
         if k:
             q["k"] = k
     x["geo"] = {"days": geo.get("days"), "events": geo.get("events"), "since": geo.get("since"), "totals": geo.get("totals"), "kinds": geo.get("kinds"), "points": pts}
+    w = geo.get("wins")
+    if isinstance(w, dict):  # "Stopped by your UniFi system" (28 Dec 2026): counts and category names only
+        x["geo"]["wins"] = {k: w.get(k) for k in ("since", "on", "1", "7", "30") if w.get(k) is not None}
     return x
 
 

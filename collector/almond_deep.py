@@ -337,7 +337,8 @@ def collect(key, host_id):
         rows = (call(base + "/api/s/%s/rest/setting" % site, key) or {}).get("data") or []
         ips = next((r for r in rows if r.get("key") == "ips"), {}) or {}
         out["protection"] = {"adBlocking": bool(ips.get("ad_blocking_enabled")), "dnsFiltering": bool(ips.get("dns_filtering")),
-                             "honeypot": bool(ips.get("honeypot_enabled")), "categories": len(ips.get("enabled_categories") or [])}
+                             "honeypot": bool(ips.get("honeypot_enabled")), "categories": len(ips.get("enabled_categories") or []),
+                             "ipsMode": str(ips.get("ips_mode") or "")[:20] or None}
     except Exception:
         pass
     # Network 9+: ad blocking lives in Content Filter policies (Settings > CyberSecure > Content Filter)

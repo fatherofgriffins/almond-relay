@@ -63,6 +63,64 @@ REPLY_FROM = {53, 80, 123, 443, 465, 587, 853, 993, 995, 3478, 5222, 5223, 5228,
 PAGE, MAXPAGES = 500, 30
 VERSION = 2  # raise this to throw the tally away and count again from what UniFi still holds
 
+# "Stopped by your UniFi system" (28 Dec 2026): what UniFi stops that a standard broadband router wouldn't. Categories and counts only,
+# never which device, person or website. Kept hour by hour for 31 days in st["wins"]["hours"] = {hour: {key: n}}:
+#   "ib:<name>" intrusion prevention blocked, "ia:<name>" intrusion prevention spotted but let through (detect-only mode),
+#   "cf:<CATEGORY>" content filter blocked a site, "ad" ad blocked.
+IPS_NAMES = {"ciarmy": "Known bad addresses", "dshield": "Known attackers", "compromised": "Known compromised machines", "botcc": "Botnet control servers",
+             "tor": "Anonymous (Tor) relays", "emerging-scan": "Scans for weak spots", "emerging-exploit": "Attempts to break in through a flaw",
+             "emerging-malware": "Malware", "emerging-trojan": "Trojans", "emerging-worm": "Worms", "emerging-mobile_malware": "Phone malware",
+             "emerging-dos": "Attempts to overload the network", "emerging-shellcode": "Attack code", "emerging-web_server": "Attacks on web servers",
+             "emerging-web_specific_apps": "Attacks on web apps", "emerging-web_client": "Booby-trapped web pages", "emerging-phishing": "Phishing",
+             "emerging-coinminer": "Hidden crypto miners", "emerging-p2p": "File-sharing traffic", "emerging-dns": "DNS tricks", "emerging-attack_response": "Signs of a successful attack",
+             "emerging-policy": "Risky traffic", "emerging-info": "Suspicious traffic", "emerging-user_agents": "Suspicious software"}
+HARMFUL = ("MALWARE", "MALICIOUS", "PHISH", "SCAM", "FRAUD", "SPAM", "BOTNET", "SPYWARE", "RANSOM", "CRYPTOMIN", "COINMIN", "THREAT", "SUSPICIOUS", "HACK", "COMPROMISED", "DGA")
+
+
+def ips_name(x):
+    c = str(((x.get("ips") or {}).get("category_name")) or next((p.get("ips_category") for p in x.get("policies") or [] if p.get("ips_category")), "") or "").strip()
+    return IPS_NAMES.get(c.lower(), c.replace("emerging-", "").replace("_", " ").strip().capitalize() or "Other")[:40]
+
+
+def wins_tally(st, rows, kind):
+    w = st.setdefault("wins", {"since": None, "last": 0, "hours": {}})
+    for x in rows:
+        n = int(x.get("count") or 1)
+        h = str(int(x.get("time") or 0) // 3600000)
+        if kind == "ips":
+            k = ("ib:" if str(x.get("action")).lower() == "blocked" else "ia:") + ips_name(x)
+        else:
+            cat = str(x.get("category") or "").upper().replace("CONTENT_FILTERING_", "")[:40] or "OTHER"
+            ptypes = {str(p.get("type")) for p in x.get("policies") or []}
+            k = "ad" if cat == "ADVERTISEMENT" or ptypes == {"AD_BLOCKING"} else "cf:" + cat
+        b = w["hours"].setdefault(h, {})
+        b[k] = b.get(k, 0) + n
+
+
+def wins_summary(st, now, on):
+    w = st.get("wins") or {}
+    out = {"since": w.get("since"), "on": on}
+    for r, lim in (("1", 1), ("7", 7), ("30", 30)):
+        s = {"ipsBlocked": 0, "ipsSpotted": 0, "ipsTypes": {}, "sites": 0, "harmful": 0, "siteCats": {}, "ads": 0}
+        for h, ks in (w.get("hours") or {}).items():
+            if now - (int(h) + 1) * 3600000 >= lim * 86400000 - (3600000 if lim == 1 else 0):
+                continue
+            for k, v in ks.items():
+                if k == "ad":
+                    s["ads"] += v
+                elif k[:3] in ("ib:", "ia:"):
+                    s["ipsBlocked" if k[1] == "b" else "ipsSpotted"] += v
+                    s["ipsTypes"][k[3:]] = s["ipsTypes"].get(k[3:], 0) + v
+                elif k.startswith("cf:"):
+                    s["sites"] += v
+                    s["siteCats"][k[3:]] = s["siteCats"].get(k[3:], 0) + v
+                    if any(t in k for t in HARMFUL):
+                        s["harmful"] += v
+        s["ipsTypes"] = dict(sorted(s["ipsTypes"].items(), key=lambda x: -x[1])[:6])
+        s["siteCats"] = dict(sorted(s["siteCats"].items(), key=lambda x: -x[1])[:6])
+        out[r] = s
+    return out
+
 
 def kind(port):
     for name, ports in PORTS:
@@ -175,7 +233,7 @@ def summary(st, now):
     return {"days": 30, "events": tot["30"], "since": st["since"], "totals": tot, "kinds": {r: top(d) for r, d in kinds.items()}, "points": out}
 
 
-def collect(key, host_id, cid, data_dir, now=None):
+def collect(key, host_id, cid, data_dir, now=None, prot=None):
     now = now or int(time.time() * 1000)
     base = "%s/v1/connector/consoles/%s/proxy/network/v2/api/site/default" % (D.API, host_id)
     path = os.path.join(data_dir, "flows", cid + ".json")
@@ -199,11 +257,27 @@ def collect(key, host_id, cid, data_dir, now=None):
             fw = [x for x in fw if x.get("id") not in ids]
             tally(st, fw)
             tally(st, ip, ips=True)
+            wins_tally(st, ip, "ips")
             if not st["since"]:
                 st["since"] = min([x["time"] for x in fw + ip] or [t1])
             st["last"] = t1
+    prot = prot or {}
+    filt = bool(prot.get("adBlocking") or prot.get("filterPolicies"))
+    w = st.setdefault("wins", {"since": None, "last": 0, "hours": {}})
+    if not w.get("since"):
+        w["since"] = now  # intrusion prevention counts from here; filter counts from what UniFi still holds
+    if filt and t1 > (w.get("last") or 0):  # only where a content filter or ad blocking is on: two quick queries, saves relay minutes elsewhere
+        cf = _pull(key, base, max(w.get("last") or 0, now - 30 * 86400000) + 1, t1, policy_type=["CONTENT_FILTERING", "AD_BLOCKING"])
+        if cf is not None:
+            wins_tally(st, cf, "cf")
+            w["last"] = t1
+    for h in list(w["hours"]):
+        if int(h) < now // 3600000 - 31 * 24:
+            del w["hours"][h]
     roll(st, now)
     out = summary(st, now)
+    out["wins"] = wins_summary(st, now, {"ips": True, "ipsMode": prot.get("ipsMode"), "filter": filt, "ads": bool(prot.get("adBlocking")),
+                                          "filterCategories": [c for c in (prot.get("filterCategories") or []) if c != "ADVERTISEMENT"][:8]})
     w = D.call(base + "/traffic-flow-latest-statistics?period=WEEK&top=30", key)
     if isinstance(w, dict):
         out["ads7d"] = sum(int(p.get("count") or 0) for p in w.get("top_blocked_count_by_policy") or []

@@ -284,7 +284,7 @@ def collect(key, only=None, ids=None):
                 elif sec2 is not None:
                     os.makedirs(os.path.dirname(ipsp), exist_ok=True)
                     save_json(ipsp, {"on": bool(sec2.get("ipsOn")), "at": now_ms()})
-                fl = almond_flows.collect(key, hid, cfg["clientId"], PRIV) if sec2 and sec2.get("ipsOn") else None
+                fl = almond_flows.collect(key, hid, cfg["clientId"], PRIV, prot=(deep2 or {}).get("protection")) if sec2 and sec2.get("ipsOn") else None
             except Exception as e:
                 fl = None
                 log("%s: blocked connections not read (%s)" % (cfg["client"], str(e)[:120]))
@@ -319,6 +319,18 @@ def collect(key, only=None, ids=None):
                 almond_probe3.run(key, hid, cfg["client"], OUT)
             except Exception as e:
                 log("probe3: %s" % str(e)[:120])
+            mark = os.path.join(HERE, "probe6-%s.on" % cfg["clientId"])  # one-off: what content filtering and IPS record (28 Dec 2026)
+            if os.path.exists(mark):
+                try:
+                    import almond_probe6
+                    almond_probe6.run(key, hid, cfg["client"], OUT)
+                    log("%s: content filter probe saved" % cfg["client"])
+                except Exception as e:
+                    log("probe6: %s" % str(e)[:120])
+                try:
+                    os.remove(mark)
+                except OSError:
+                    pass
             try:
                 deep2["cameras"] = almond_deep.cameras(key, hid, now_ms())
             except Exception as e:
@@ -504,6 +516,16 @@ def summarise(raw):
     gw = [d for d in managed if kind(d) == "gateway"]
     # devices that were in the system before but have disappeared from it (removed, forgotten or reset)
     known = state.setdefault("known", {})
+    # 28 Dec 2026: LAM's memory still held Garland Farms' devices from the wrong trial reading on 22 Dec (seen 1797948147859)
+    # and the retired Cloud Key "Greenwood". Drop them once; anything really there is learned again below.
+    if cid == "mwgyb2mi98d0jq" and not state.get("garlandCleared"):
+        bad = {"Greenwood", "Garland Farms - Cloud Gateway Ultra", "Game Room In-Wall AP", "Kitchen AP", "Loft AP", "Office AP", "Lounge AP"}
+        gone = [k for k, v in known.items() if v.get("seen") == 1797948147859 or v.get("name") in bad]
+        for box in ("known", "goneAlerted", "boots", "offline", "updates"):
+            for k in gone:
+                (state.get(box) or {}).pop(k, None)
+        state["garlandCleared"] = t
+        log("Greenwood: cleared %d devices that belonged to Garland Farms or the old Cloud Key" % len(gone))
     present = set()
     for d in managed:
         did = d.get("id") or d.get("mac")
